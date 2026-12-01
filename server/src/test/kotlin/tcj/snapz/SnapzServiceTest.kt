@@ -1274,11 +1274,15 @@ class SnapzServiceTest {
     assertThat(dash.header("Content-Security-Policy")).contains("'self'")
     // Every link in the dashboard's menu opens a tab that exists (the Config link is the metadata tab).
     val links = Regex("href=\"(/_admin/[^\"]*)\"").findAll(dash.body!!.string()).map { it.groupValues[1] }.toSet()
-    assertThat(links).contains("/_admin/metadata/?q=config").doesNotContain("/_admin/web-actions/", "/_admin/database/")
+    assertThat(links).contains("/_admin/metadata/?q=config", "/_admin/web-actions/", "/_admin/database/")
     for (l in links) assertThat(call("GET", l, token = null, cookie = admin).body!!.string()).describedAs(l).doesNotContain("tab not found")
     // The metadata behind it is the admin's alone, and the dashboard's favicon is there.
     assertThat(call("GET", "/api/all/metadata", token = null, cookie = admin).code).isEqualTo(200)
     assertThat(call("GET", "/api/all/metadata", token = null, cookie = plain).code).isEqualTo(403)
+    // What the Web Actions tab reads, and the page the Database tab frames (misk's, so it may be framed by us).
+    assertThat(call("GET", "/api/web-actions/metadata", token = null, cookie = admin).code).isEqualTo(200)
+    assertThat(call("GET", "/api/web-actions/metadata", token = null, cookie = plain).code).isEqualTo(403)
+    assertThat(call("GET", "/api/dashboard/tab/misk-web/database/", token = null, cookie = admin).header("Content-Security-Policy")).contains("frame-ancestors 'self'")
     assertThat(call("GET", "/static/favicon.ico", token = null, cookie = admin).header("Content-Type")).isEqualTo("image/png")
 
     // Nobody signed in gets nothing; tokens minted by an admin keep working as before.

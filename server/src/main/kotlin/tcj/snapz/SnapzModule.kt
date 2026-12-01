@@ -11,16 +11,8 @@ import misk.logging.getLogger
 import misk.web.NetworkInterceptor
 import misk.web.WebActionModule
 import misk.web.dashboard.AdminDashboardAccess
-import misk.web.dashboard.BaseDashboardModule
+import misk.web.dashboard.AdminDashboardModule
 import misk.web.metadata.all.AllMetadataModule
-import misk.web.metadata.config.ConfigDashboardTabModule
-import misk.web.metadata.database.DatabaseQueryMetadata
-import misk.web.metadata.guice.GuiceDashboardTabModule
-import misk.web.metadata.servicegraph.ServiceGraphDashboardTabModule
-import misk.web.metadata.webaction.WebActionsMetadata
-import misk.web.metadata.webaction.WebActionsMetadataProvider
-import misk.web.v2.DashboardLayoutConfig
-import misk.web.v2.NavbarModule
 import misk.web.metadata.all.AllMetadataAccess
 import tcj.feedz.FeedzAccess
 import tcj.feedz.FeedzConfig
@@ -45,21 +37,13 @@ class SnapzModule(private val config: SnapzConfig) : KAbstractModule() {
     multibind<NetworkInterceptor.Factory>().to<RateLimitInterceptor>()
     multibind<NetworkInterceptor.Factory>().to<DashboardGate>()
 
-    // misk's own dashboard at /_admin/ (service status, config with secrets redacted, web actions,
-    // guice, service graph): for holders of the admin capability only, same as snapz's admin routes.
-    // Assembled tab by tab rather than with AdminDashboardModule, which also brings two tabs that
-    // cannot work here: "Web Actions" (its bundle asks for an endpoint this misk no longer has) and
-    // "Database" (a misk-web build that is not shipped; its beta sibling is an empty page). Web
-    // actions are under Metadata instead, which is also what the Config link opens. Turbo is off
-    // because the service graph's d3 is only loaded by a full page load.
-    install(BaseDashboardModule(isDevelopment = false, DashboardLayoutConfig(enableTurbo = false)))
-    install(NavbarModule())
-    install(ConfigDashboardTabModule(isDevelopment = false))
-    install(GuiceDashboardTabModule())
-    install(ServiceGraphDashboardTabModule())
+    // misk's own dashboard at /_admin/ (service status, config with secrets redacted, database,
+    // web actions, guice, service graph): for holders of the admin capability only, same as snapz's
+    // admin routes. AllMetadataModule is what the Config link and the Web Actions tab read from
+    // (/_admin/metadata/, /api/{id}/metadata); without it both come up empty. Turbo is off because
+    // the service graph's d3 is only loaded by a full page load.
+    install(AdminDashboardModule(isDevelopment = false, enableTurbo = false))
     install(AllMetadataModule())
-    bind<WebActionsMetadata>().toProvider(WebActionsMetadataProvider())
-    newMultibinder<DatabaseQueryMetadata>()
     multibind<AccessAnnotationEntry>().toInstance(AccessAnnotationEntry<AdminDashboardAccess>(capabilities = listOf(ADMIN)))
     multibind<AccessAnnotationEntry>().toInstance(AccessAnnotationEntry<AllMetadataAccess>(capabilities = listOf(ADMIN)))
 
