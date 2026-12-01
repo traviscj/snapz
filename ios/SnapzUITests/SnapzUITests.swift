@@ -37,6 +37,19 @@ final class SnapzUITests: XCTestCase {
         if !tile.waitForExistence(timeout: 10) { shot("2-grid-missing"); print("HIERARCHY", app.debugDescription); XCTFail("no photo tiles in pantry") }
         sleep(2) // let thumbnails land for the screenshot
         shot("2-grid")
+        // the grid says what it is, can be shared, and can be shot into
+        XCTAssertTrue(app.staticTexts["grid-title"].exists, "collection header missing")
+        XCTAssertEqual(app.staticTexts["grid-title"].label, "pantry")
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "share-collection").firstMatch.exists, "share link missing")
+        let snap = app.buttons["snap-here"]
+        XCTAssertTrue(snap.exists, "snap-here button missing")
+        snap.tap()
+        let perm = app.alerts.firstMatch            // camera permission prompt, if the sim shows one
+        if perm.waitForExistence(timeout: 2) { perm.buttons.element(boundBy: 1).tap() }
+        XCTAssertTrue(app.buttons["capture-done"].waitForExistence(timeout: 5), "camera did not open from the grid")
+        shot("2b-grid-camera")
+        app.buttons["capture-done"].tap()
+        XCTAssertTrue(tile.waitForExistence(timeout: 5), "grid did not come back after the camera")
 
         // detail sheet
         tile.tap()

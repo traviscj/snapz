@@ -130,11 +130,41 @@ struct PhotoGridView: View {
     @State private var selecting = false
     @State private var selected = Set<String>()
     @State private var open: Photo?
+    @State private var showCamera = false
+    @EnvironmentObject private var queue: UploadQueue
 
     private let columns = [GridItem(.adaptive(minimum: 88), spacing: 1)]
 
+    private var here: PhotoCollection? { app.collections.first { $0.slug == collection } }
+
+    /// The web UI's address for this grid (`#/@<vault>/photos/<collection|~all>`). Whoever opens it
+    /// still has to sign in and be a member of the vault: it is a pointer, not a public gallery.
+    private var shareURL: URL? {
+        guard let base = app.baseURL, var c = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
+        let enc = { (x: String) in x.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-._~"))) ?? x }
+        c.path = "/"
+        c.query = nil
+        c.percentEncodedFragment = "/" + (app.vault.map { "@" + enc($0) + "/" } ?? "") + "photos/" + enc(collection ?? "~all")
+        return c.url
+    }
+
+    /// The label, big, with the collection's numbers on the same line.
+    private var header: some View {
+        let cs = collection == nil ? app.collections : app.collections.filter { $0.slug == collection }
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if let icon = here?.icon { Text(icon).font(.title2) }
+            Text(collection ?? "all").font(.title.monospaced().weight(.bold)).lineLimit(1).minimumScaleFactor(0.5)
+                .accessibilityIdentifier("grid-title")
+            Spacer(minLength: 6)
+            Text("\(cs.reduce(0) { $0 + $1.photoCount }) · \(Fmt.bytes(cs.reduce(0) { $0 + $1.bytes })) · \(Fmt.age(cs.compactMap(\.lastPhotoAt).max()))")
+                .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .padding(.horizontal, 8).padding(.top, 2).padding(.bottom, 4)
+    }
+
     var body: some View {
         ScrollView {
+            header
             LazyVGrid(columns: columns, spacing: 1) {
                 ForEach(photos) { p in
                     tile(p)
@@ -147,6 +177,14 @@ struct PhotoGridView: View {
         }
         .navigationTitle(collection ?? "all").inlineTitle()
         .toolbar {
+            // The header carries the name; the bar keeps it only as the Back label of what is pushed next.
+            ToolbarItem(placement: .principal) { Text("") }
+            if !selecting, let shareURL {
+                ToolbarItem(placement: .primaryAction) {
+                    ShareLink(item: shareURL, subject: Text(collection ?? "all")) { Image(systemName: "square.and.arrow.up") }
+                        .accessibilityIdentifier("share-collection")
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button(selecting ? "Done" : "Select") { selecting.toggle(); selected.removeAll() }
             }
@@ -177,6 +215,27 @@ struct PhotoGridView: View {
         .task { if !loaded { await load(reset: true) } }
         .sheet(item: $open) { p in
             PhotoDetailView(photo: p) { Task { await load(reset: true) } }
+        }
+        .safeAreaInset(edge: .bottom) {
+            // Shoot straight into this collection (it becomes the camera's target, as "Shoot here" does).
+            if let collection, !selecting {
+                Button { app.captureCollection = collection; showCamera = true } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "camera.fill")
+                        Text("snap → \(collection)").font(.callout.monospaced().weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 10)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("snap-here")
+                .padding(.horizontal, 12).padding(.bottom, 4)
+            }
+        }
+        .cover(isPresented: $showCamera) { CaptureView() }
+        // New shots land as their uploads finish: reload when the camera closes and as the queue drains.
+        .onChange(of: showCamera) { _, showing in if !showing { Task { await load(reset: true) } } }
+        .onChange(of: queue.items.count) { old, new in
+            if new < old { Task { await load(reset: true); await app.refreshCollections() } }
         }
         .overlay {
             if loaded && photos.isEmpty { ContentUnavailableView("No photos", systemImage: "photo.on.rectangle") }
