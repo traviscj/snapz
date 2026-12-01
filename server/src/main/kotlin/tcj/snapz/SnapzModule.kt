@@ -27,6 +27,9 @@ class SnapzModule(private val config: SnapzConfig) : KAbstractModule() {
     findings.filter { it.fatal }.let { fatal ->
       check(fatal.isEmpty()) { "refusing to start: " + fatal.joinToString("; ") { it.message } }
     }
+    config.snapz.metrics_port?.let { port ->
+      install(misk.metrics.backends.prometheus.PrometheusMetricsServiceModule(misk.metrics.backends.prometheus.PrometheusConfig(hostname = "127.0.0.1", http_port = port)))
+    }
     // First, so a banned address costs nothing further. Inert without credentials in the config.
     install(tcj.crowdsec.CrowdsecModule(config.snapz.crowdsec ?: tcj.crowdsec.CrowdsecConfig()))
     multibind<NetworkInterceptor.Factory>().to<SecurityHeaders>()

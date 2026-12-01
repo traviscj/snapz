@@ -39,6 +39,12 @@ data class SnapzSettings(
   /** Lets an invitation create the person's account at the identity provider. null = invitations only share; make accounts by hand. */
   val pocket_id: PocketIdConfig? = null,
   /**
+   * Prometheus metrics (JVM, Jetty, connection pool, per-action latency and status) on
+   * http://127.0.0.1:<port>/metrics: loopback only, for a scraper on the host or a proxy that
+   * decides who may read them. null = not served.
+   */
+  val metrics_port: Int? = null,
+  /**
    * Networks (addresses or CIDRs) the operator's dashboard may be reached from: misk's /_admin/ and
    * everything else that is not snapz's own API. From anywhere else those paths do not exist, signed
    * in or not. Empty = no restriction. The API the app and web client use is not affected.

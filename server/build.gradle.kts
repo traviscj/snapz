@@ -27,6 +27,7 @@ dependencies {
   implementation(libs.miskInject)
   implementation(libs.miskJdbc)
   implementation(libs.miskOidc)
+  implementation(libs.miskPrometheus)
   implementation(libs.miskService)
   implementation(libs.mysql)
   implementation(libs.slf4jSimple)
