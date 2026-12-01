@@ -480,6 +480,38 @@ class SnapzServiceTest {
   }
 
   @Test
+  fun `a session opened with a token ends when the token does`() {
+    fun session(token: String) = call("POST", "/auth/token-login", mapOf("token" to token), token = null).header("Set-Cookie")!!.substringBefore(';')
+    fun ok(cookie: String) = call("GET", "/api/me", token = null, cookie = cookie).code
+
+    // Revoked: the session opened with it, and a session opened with that session, go too.
+    val t1 = api("POST", "/api/tokens", mapOf("name" to "leaked"))
+    val s1 = session(t1["token"] as String)
+    val s2 = session(s1.substringAfter('='))
+    assertThat(ok(s1)).isEqualTo(200)
+    assertThat(ok(s2)).isEqualTo(200)
+    api("DELETE", "/api/tokens/${t1["id"] as Long}")
+    assertThat(ok(s1)).isEqualTo(401)
+    assertThat(ok(s2)).isEqualTo(401)
+
+    // Expired: a one-day token is not a way to a sixty-day session, however often it is traded in.
+    val t2 = api("POST", "/api/tokens", mapOf("name" to "day pass", "ttl_days" to 1))
+    val s3 = session(t2["token"] as String)
+    val s4 = session(s3.substringAfter('='))
+    (clock as misk.time.FakeClock).add(java.time.Duration.ofHours(23))
+    assertThat(ok(s3)).isEqualTo(200)
+    val s5 = session(s4.substringAfter('='))
+    (clock as misk.time.FakeClock).add(java.time.Duration.ofHours(2))
+    for (s in listOf(s3, s4, s5)) assertThat(ok(s)).isEqualTo(401)
+
+    // Signing out of one browser is that browser only.
+    val a = session("test-token"); val b = session("test-token")
+    assertThat(call("POST", "/auth/logout", token = null, cookie = a).code).isEqualTo(200)
+    assertThat(ok(a)).isEqualTo(401)
+    assertThat(ok(b)).isEqualTo(200)
+  }
+
+  @Test
   fun `token login gives the browser a session cookie, logout revokes it`() {
     val r = call("POST", "/auth/token-login", mapOf("token" to "test-token"), token = null)
     assertThat(r.code).isEqualTo(200)
@@ -1159,6 +1191,9 @@ class SnapzServiceTest {
     assertThat(from("192.0.2.66", "/")).isEqualTo(403)
     assertThat(from("192.0.2.67", "/")).isEqualTo(200)
     assertThat(call("GET", "/_status", token = null).code).isEqualTo(200)
+    // misk leaves this one open and it sits under /api/: app name and environment are not for strangers.
+    assertThat(call("GET", "/api/service/metadata", token = null).code).isEqualTo(401)
+    assertThat(call("GET", "/api/service/metadata").code).isEqualTo(200)
     assertThat(call("GET", "/_admin/").code).isEqualTo(200)
     val pinned = api("POST", "/api/tokens", mapOf("name" to "work-bot", "vault" to "personal"))["token"] as String
     assertThat(call("GET", "/_admin/", token = pinned).code).isEqualTo(403)

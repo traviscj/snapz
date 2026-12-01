@@ -75,7 +75,10 @@ class DashboardGate @Inject constructor(
   private val interceptor = object : NetworkInterceptor {
     override fun intercept(chain: NetworkChain) {
       val path = chain.httpCall.url.encodedPath
-      val open = path == "/" || SecurityHeaders.OWN_PREFIXES.any { path.startsWith(it) } || path in HEALTH
+      // misk's dashboard serves its data from /api/<tab>/metadata, inside our own /api/ prefix, and
+      // leaves the service one (app name, environment) open to anyone: those are the dashboard's too.
+      val misks = path.startsWith("/api/") && path.endsWith("/metadata")
+      val open = !misks && (path == "/" || SecurityHeaders.OWN_PREFIXES.any { path.startsWith(it) } || path in HEALTH)
       if (!open) {
         // Signed-out callers here are almost all scanners (/wp-login.php and friends). Answer them
         // directly: thrown, each one costs a 60-line stack trace in the log.

@@ -226,8 +226,8 @@ class Sessions @Inject constructor(private val config: SnapzConfig, private val 
   private val ttlMs get() = Duration.ofDays(config.snapz.session_ttl_days).toMillis()
 
   /** Set-Cookie value for a fresh web session. */
-  fun start(principal: String, name: String, vault: String? = null, readOnly: Boolean = false, admin: Boolean = true): String {
-    val (_, token) = tokens.create("session", name, principal, ttlMs, vault, readOnly, admin)
+  fun start(principal: String, name: String, vault: String? = null, readOnly: Boolean = false, admin: Boolean = true, notAfterMs: Long? = null, parentId: Long? = null): String {
+    val (_, token) = tokens.create("session", name, principal, ttlMs, vault, readOnly, admin, notAfterMs, parentId)
     return cookie(token, ttlMs / 1000)
   }
 
@@ -320,7 +320,10 @@ class DeviceTokenAction @Inject constructor(
 
 data class TokenLoginReq(val token: String)
 
-/** Trade any valid bearer token for a web session cookie: the way into the web UI when OIDC is off or unreachable. */
+/**
+ * Trade any valid bearer token for a web session cookie: the way into the web UI when OIDC is off or
+ * unreachable. The session is the token's shadow: same limits, gone when the token expires or is revoked.
+ */
 class TokenLoginAction @Inject constructor(
   private val tokens: TokenStore,
   private val sessions: Sessions,
@@ -332,7 +335,7 @@ class TokenLoginAction @Inject constructor(
   @ResponseContentType(MediaTypes.APPLICATION_JSON)
   fun login(@RequestBody req: TokenLoginReq): MeDto {
     val resolved = tokens.resolve(req.token.trim()) ?: throw UnauthenticatedException("bad token")
-    httpCall.get().setResponseHeader("Set-Cookie", sessions.start(resolved.principal, "web (token login)", resolved.vault, resolved.readOnly, resolved.admin))
+    httpCall.get().setResponseHeader("Set-Cookie", sessions.start(resolved.principal, "web (token login)", resolved.vault, resolved.readOnly, resolved.admin, resolved.expiresAtMs, resolved.rootId))
     return MeDto(resolved.principal, true, resolved.vault, resolved.readOnly, resolved.vault == null && !resolved.readOnly && resolved.admin, resolved.admin)
   }
 }
