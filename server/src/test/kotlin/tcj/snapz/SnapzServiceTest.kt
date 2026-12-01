@@ -1113,6 +1113,12 @@ class SnapzServiceTest {
     // Nobody signed in gets nothing; tokens minted by an admin keep working as before.
     assertThat(call("GET", "/_admin/", token = null).code).isEqualTo(401)
     assertThat(call("GET", "/no/such/page", token = null).code).describedAs("misk's catch-all is gated too").isEqualTo(401)
+    // Scanners land here in bursts: the refusal is written directly (no exception, so no stack trace per probe).
+    val probe = call("GET", "/wp-includes/about.php", token = null)
+    assertThat(probe.code).isEqualTo(401)
+    assertThat(probe.body!!.string()).isEqualTo("unauthenticated")
+    assertThat(probe.header("X-Content-Type-Options")).isEqualTo("nosniff")
+    assertThat(call("GET", "/_feeds/cursors", token = null).code).isEqualTo(401)
     assertThat(call("GET", "/_status", token = null).code).isEqualTo(200)
     assertThat(call("GET", "/_admin/").code).isEqualTo(200)
     val pinned = api("POST", "/api/tokens", mapOf("name" to "work-bot", "vault" to "personal"))["token"] as String

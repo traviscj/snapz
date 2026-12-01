@@ -4,7 +4,6 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import misk.Action
 import misk.MiskCaller
-import misk.exceptions.UnauthenticatedException
 import misk.exceptions.UnauthorizedException
 import misk.scope.ActionScoped
 import misk.web.DispatchMechanism
@@ -74,16 +73,25 @@ class DashboardGate @Inject constructor(private val caller: @JvmSuppressWildcard
       val path = chain.httpCall.url.encodedPath
       val open = path == "/" || SecurityHeaders.OWN_PREFIXES.any { path.startsWith(it) } || path in HEALTH
       if (!open) {
-        val who = caller.get() ?: throw UnauthenticatedException("sign in first")
+        // Signed-out callers here are almost all scanners (/wp-login.php and friends). Answer them
+        // directly: thrown, each one costs a 60-line stack trace in the log.
+        val who = caller.get() ?: return refuse(chain.httpCall)
         if (ADMIN !in who.capabilities) throw UnauthorizedException("${who.principal} is not an admin")
       } else if (path.startsWith("/_feeds/") && !path.startsWith("/_feeds/fetch/") && path != "/_feeds/status") {
         // Cursors, publishing and replication are shared, server-wide state: operators only.
         // (Fetching is scoped to the caller's vaults by the fetch endpoint itself.)
-        val who = caller.get() ?: throw UnauthenticatedException("sign in first")
+        val who = caller.get() ?: return refuse(chain.httpCall)
         if (OPERATOR !in who.capabilities) throw UnauthorizedException("${who.principal} does not run this server")
       }
       chain.proceed(chain.httpCall)
     }
+  }
+
+  /** The reply misk gives for an UnauthenticatedException, without the exception. */
+  private fun refuse(call: HttpCall) {
+    call.statusCode = 401
+    call.setResponseHeader("Content-Type", "text/plain;charset=utf-8")
+    call.takeResponseBody()?.use { it.writeUtf8("unauthenticated") }
   }
 
   override fun create(action: Action): NetworkInterceptor = interceptor
