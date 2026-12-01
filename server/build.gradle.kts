@@ -30,6 +30,7 @@ dependencies {
   implementation(libs.miskJdbc)
   implementation(libs.miskOidc)
   implementation(libs.miskPrometheus)
+  implementation(libs.miskRateLimitMysql)
   implementation(libs.miskService)
   implementation(libs.mysql)
   implementation(libs.slf4jSimple)

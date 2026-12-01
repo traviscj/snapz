@@ -21,6 +21,7 @@ miskCore = { module = "com.squareup.misk:misk-core", version.ref = "misk" }
 miskInject = { module = "com.squareup.misk:misk-inject", version.ref = "misk" }
 miskPrometheus = { module = "com.squareup.misk:misk-prometheus", version.ref = "misk" }
 miskJdbc = { module = "com.squareup.misk:misk-jdbc", version.ref = "misk" }
+miskRateLimitMysql = { module = "com.squareup.misk:misk-rate-limiting-bucket4j-mysql", version.ref = "misk" }
 miskService = { module = "com.squareup.misk:misk-service", version.ref = "misk" }
 miskTesting = { module = "com.squareup.misk:misk-testing", version.ref = "misk" }
 miskCrowdsec = { module = "tcj:misk-crowdsec", version = "0.1.0" }

@@ -33,6 +33,7 @@ class SnapzModule(private val config: SnapzConfig) : KAbstractModule() {
     // First, so a banned address costs nothing further. Inert without credentials in the config.
     install(tcj.crowdsec.CrowdsecModule(config.snapz.crowdsec ?: tcj.crowdsec.CrowdsecConfig()))
     multibind<NetworkInterceptor.Factory>().to<SecurityHeaders>()
+    multibind<NetworkInterceptor.Factory>().to<RateLimitInterceptor>()
     multibind<NetworkInterceptor.Factory>().to<DashboardGate>()
 
     // misk's own dashboard at /_admin/ (service status, config with secrets redacted, database,
@@ -68,6 +69,13 @@ class SnapzModule(private val config: SnapzConfig) : KAbstractModule() {
     install(misk.cron.CronModule(java.time.ZoneId.of(config.snapz.timezone)))
     install(misk.cron.CronEntryModule.create<DeadCredentialsCron>())
     install(misk.cron.CronEntryModule.create<TrashPurgeCron>())
+    install(misk.cron.CronEntryModule.create<RateLimitPruneCron>())
+
+    // Buckets live in the database (v031), so a restart does not hand everyone a fresh budget.
+    // The limiter counts into a micrometer registry; misk's metrics are Prometheus simpleclient, so
+    // nothing binds one. This one is not exported: the limiter's own counters are not on /metrics.
+    bind<io.micrometer.core.instrument.MeterRegistry>().toInstance(io.micrometer.core.instrument.simple.SimpleMeterRegistry())
+    install(misk.ratelimiting.bucket4j.mysql.MySQLBucket4jRateLimiterModule(SnapzDb::class, "rate_limit_buckets", "id", "state"))
 
     install(WebActionModule.create<WebUiAction>())
     install(WebActionModule.create<LoginAction>())

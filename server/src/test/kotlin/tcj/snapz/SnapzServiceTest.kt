@@ -111,6 +111,7 @@ class SnapzTestModule : KAbstractModule() {
           bearer_audiences = listOf("snapz-cli"), admin_groups = listOf("snapz-admins"),
         ),
         pocket_id = PocketIdConfig(url = FakeIdp.issuer, api_key = "idp-key", users_group = "snapz-users"),
+        rate_limits = RateLimits(writes_per_minute = 40, logins_per_minute = 10),
         // The test client itself (loopback, also the trusted proxy) and one address behind it.
         admin_networks = listOf("127.0.0.1/32", "192.0.2.200/32"),
         // Watcher only, as on a host whose firewall does the refusing. The test client is the trusted proxy.
@@ -145,7 +146,7 @@ class SnapzServiceTest {
     db.tx { c ->
       for (t in listOf(
         "photos", "collections", "records", "vaults", "api_tokens", "users", "vault_members", "invites", "sequences", "feed_cursors",
-        "photo_versions", "transforms", "collection_transforms", "transform_intents", "transform_results",
+        "photo_versions", "transforms", "collection_transforms", "transform_intents", "transform_results", "rate_limit_buckets",
       )) c.exec("DELETE FROM $t")
     }
     runner.seed()
@@ -479,6 +480,27 @@ class SnapzServiceTest {
 
     api("DELETE", "/api/tokens/${(created["id"] as Long)}")
     assertThat(call("GET", "/api/me", token = token).code).isEqualTo(401)
+  }
+
+  @Test
+  fun `writes are budgeted per credential and logins per address, reads are not counted`() {
+    val a = api("POST", "/api/tokens", mapOf("name" to "busy script"))["token"] as String
+    val b = api("POST", "/api/tokens", mapOf("name" to "quiet script"))["token"] as String
+    fun put(token: String, i: Int) = call("PUT", "/api/records/rl/k$i", body = "{}", token = token)
+
+    repeat(40) { assertThat(put(a, it).code).describedAs("write $it").isEqualTo(200) }
+    val over = put(a, 41)
+    assertThat(over.code).isEqualTo(429)
+    assertThat(over.header("Retry-After")!!.toLong()).isBetween(1, 60)
+    assertThat(put(b, 0).code).describedAs("another credential has its own budget").isEqualTo(200)
+    repeat(60) { assertThat(call("GET", "/api/records/rl", token = a).code).describedAs("reads are free").isEqualTo(200) }
+    (clock as misk.time.FakeClock).add(java.time.Duration.ofSeconds(61))
+    assertThat(put(a, 42).code).describedAs("a minute later").isEqualTo(200)
+
+    fun login(ip: String) = call("POST", "/auth/token-login", mapOf("token" to "snapz_wrong"), token = null, headers = mapOf("X-Forwarded-For" to ip)).code
+    repeat(10) { assertThat(login("192.0.2.30")).isEqualTo(401) }
+    assertThat(login("192.0.2.30")).describedAs("the eleventh guess from one address").isEqualTo(429)
+    assertThat(login("192.0.2.31")).isEqualTo(401)
   }
 
   @Inject lateinit var deadCredentials: DeadCredentialsCron

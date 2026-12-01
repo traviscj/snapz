@@ -31,6 +31,12 @@ snapz:
   #   url: http://127.0.0.1:1411        # Pocket ID's API as this server reaches it
   #   api_key: CHANGEME                 # Pocket ID's STATIC_API_KEY: an admin key, guard it like one
   #   users_group: snapz-users          # = one of allowed_groups above
+  # Optional: in-app rate limits, per credential (writes) and per client address (logins). 429 + Retry-After.
+  # rate_limits:
+  #   writes_per_minute: 600
+  #   logins_per_minute: 20
+  # Optional: empty the trash on a schedule (nightly). Without it, trash stays until an admin purges it.
+  # trash_purge_days: 30
   # Optional: Prometheus metrics on http://127.0.0.1:9108/metrics (loopback only; proxy or scrape from the host).
   # metrics_port: 9108
   # Optional: the operator's dashboard (/_admin/ and misk's other pages) only from these networks; from

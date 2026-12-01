@@ -38,6 +38,8 @@ data class SnapzSettings(
   val oidc: OidcConfig? = null,
   /** Lets an invitation create the person's account at the identity provider. null = invitations only share; make accounts by hand. */
   val pocket_id: PocketIdConfig? = null,
+  /** In-app rate limits (RateLimit.kt). null = none; a proxy in front is then the only limit. */
+  val rate_limits: RateLimits? = null,
   /**
    * Trash older than this many days is purged nightly (photos, their versions, and blobs nothing else
    * references): gone for good. null = trash is kept until someone calls `POST /api/admin/purge`.
