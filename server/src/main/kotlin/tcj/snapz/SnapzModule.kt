@@ -60,6 +60,15 @@ class SnapzModule(private val config: SnapzConfig) : KAbstractModule() {
     install(SnapzFeedsModule())
     install(ServiceModule<TransformRunner>().dependsOn<SchemaMigratorService>(SnapzDb::class))
 
+    // Nightly housekeeping (Housekeeping.kt), with a tab at /_admin/cron/ (CronModule brings it) to see and run it. One
+    // instance, so the "lease" that decides which node runs a job is always ours.
+    install(misk.clustering.fake.lease.FakeLeaseModule())
+    // (misk's ActiveClusterWeightModule would say the same, but its class cannot be injected.)
+    bind<misk.clustering.weights.ClusterWeightProvider>().toInstance(object : misk.clustering.weights.ClusterWeightProvider { override fun get() = 100 })
+    install(misk.cron.CronModule(java.time.ZoneId.of(config.snapz.timezone)))
+    install(misk.cron.CronEntryModule.create<DeadCredentialsCron>())
+    install(misk.cron.CronEntryModule.create<TrashPurgeCron>())
+
     install(WebActionModule.create<WebUiAction>())
     install(WebActionModule.create<LoginAction>())
     install(WebActionModule.create<CallbackAction>())

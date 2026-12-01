@@ -481,6 +481,34 @@ class SnapzServiceTest {
     assertThat(call("GET", "/api/me", token = token).code).isEqualTo(401)
   }
 
+  @Inject lateinit var deadCredentials: DeadCredentialsCron
+  @Inject lateinit var trashPurge: TrashPurgeCron
+
+  @Test
+  fun `housekeeping deletes credentials long dead, and leaves trash alone unless told`() {
+    fun tokenRows() = db.tx { c -> c.select("SELECT name FROM api_tokens ORDER BY id") { it.getString(1) } }
+    val old = api("POST", "/api/tokens", mapOf("name" to "revoked long ago"))
+    api("DELETE", "/api/tokens/${old["id"] as Long}")
+    api("POST", "/api/tokens", mapOf("name" to "expired long ago", "ttl_days" to 1))
+    (clock as misk.time.FakeClock).add(java.time.Duration.ofDays(80))
+    val recent = api("POST", "/api/tokens", mapOf("name" to "revoked recently"))
+    api("DELETE", "/api/tokens/${recent["id"] as Long}")
+    val live = api("POST", "/api/tokens", mapOf("name" to "in use"))
+    (clock as misk.time.FakeClock).add(java.time.Duration.ofDays(15))
+
+    deadCredentials.run()
+    assertThat(tokenRows()).contains("revoked recently", "in use").doesNotContain("revoked long ago", "expired long ago")
+    assertThat(call("GET", "/api/me", token = live["token"] as String).code).isEqualTo(200)
+
+    // trash_purge_days is not set here: the purge job is a no-op and the trashed photo can still be restored.
+    api("POST", "/api/collections", mapOf("slug" to "pantry", "name" to "Pantry"))
+    val p = upload("pantry", jpeg(40, 30))
+    api("DELETE", "/api/photos/${p["token"]}")
+    (clock as misk.time.FakeClock).add(java.time.Duration.ofDays(400))
+    trashPurge.run()
+    assertThat(call("POST", "/api/photos/${p["token"]}/restore").code).isEqualTo(200)
+  }
+
   @Test
   fun `the dashboard exists only on the admin networks, the api everywhere`() {
     fun from(ip: String, path: String, token: String? = "test-token") = call("GET", path, token = token, headers = mapOf("X-Forwarded-For" to ip))

@@ -39,6 +39,11 @@ data class SnapzSettings(
   /** Lets an invitation create the person's account at the identity provider. null = invitations only share; make accounts by hand. */
   val pocket_id: PocketIdConfig? = null,
   /**
+   * Trash older than this many days is purged nightly (photos, their versions, and blobs nothing else
+   * references): gone for good. null = trash is kept until someone calls `POST /api/admin/purge`.
+   */
+  val trash_purge_days: Int? = null,
+  /**
    * Prometheus metrics (JVM, Jetty, connection pool, per-action latency and status) on
    * http://127.0.0.1:<port>/metrics: loopback only, for a scraper on the host or a proxy that
    * decides who may read them. null = not served.
