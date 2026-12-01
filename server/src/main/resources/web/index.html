@@ -76,6 +76,7 @@ code{background:var(--bg3);padding:0 3px}
 .ol{position:absolute;transform:translateY(-100%);background:var(--c);color:#000;font-size:calc(10px / var(--z,1));line-height:1.2;padding:0 calc(3px / var(--z,1));white-space:nowrap;font-weight:700;pointer-events:none}
 .s-ok{--c:var(--ok)}.s-marginal{--c:var(--warn)}.s-unknown,.s-error{--c:var(--bad)}.s-{--c:var(--acc)}
 .noov .ov,.noov .ol{display:none}
+.rg{position:absolute;border:2px solid var(--acc);background:color-mix(in srgb,var(--acc) 22%,transparent);pointer-events:none}
 /* Lightbox: the photo over everything, wheel to zoom about the cursor, drag to pan. */
 #lb{position:fixed;inset:0;z-index:20;background:#000;display:none;flex-direction:column}
 #lb.on{display:flex}
@@ -108,7 +109,8 @@ button.on{color:var(--ok);border-color:var(--ok)}button.off{color:var(--bad);bor
 .vers{display:flex;gap:3px;flex-wrap:wrap;margin:2px 0}
 .ver{position:relative;width:64px;cursor:pointer;border:2px solid var(--line);background:var(--bg3)}
 .ver img{width:100%;height:60px;object-fit:cover;display:block}
-.ver.cur{border-color:var(--ok)}
+.ver.cur{border-color:var(--ok)}.ver.old{opacity:.45}
+.ver.der{width:118px}.ver.der img{object-fit:contain}
 .ver span{display:block;font-size:9px;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 1px}
 .sug{display:flex;gap:3px;flex-wrap:wrap;margin:2px 0 4px}
 .sug button{position:relative;overflow:hidden;text-align:left;padding:2px 6px;min-width:70px}
@@ -704,31 +706,45 @@ async function loadHistory(p) {
   if (!S.transforms.length) { try { S.transforms = (await api("GET", "/api/transforms")).transforms; } catch (e) { /* keep empty */ } }
   const depth = v => { let n = 0, cur = v; while (cur?.parent) { cur = h.versions.find(x => x.token === cur.parent); n++; } return n; };
   const summary = r => r.error ? r.error : r.data == null ? "" : JSON.stringify(r.data);
-  el.innerHTML = `<div class="dim" style="margin-top:3px">versions <span title="each image-rewriting transform adds a child of the version it read; click one to make it current">(${h.versions.length})</span></div>
-    <div class="vers">${h.versions.map(v => `<div class="ver${v.current ? " cur" : ""}" data-ver="${esc(v.token)}" title="${esc(v.transform || "original")} · ${v.width ?? "?"}×${v.height ?? "?"} · ${fmtBytes(v.bytes)} · ${fmtTs(v.created_at)}${v.current ? " · CURRENT" : " · click to make current"}">
+  // What was made from the current version first; what earlier versions still carry after it, dimmed.
+  const derived = (h.derived || []).slice().sort((a, b) => (a.version !== h.current_version) - (b.version !== h.current_version)), groups = [...new Set(derived.map(d => d.transform))];
+  el.innerHTML = `<div class="dim" style="margin-top:3px">versions <span title="each image-rewriting transform adds a child of the version it read; click one to look at it (and make it current from there)">(${h.versions.length})</span></div>
+    <div class="vers">${h.versions.map(v => `<div class="ver${v.current ? " cur" : ""}" data-ver="${esc(v.token)}" title="${esc(v.transform || "original")} · ${v.width ?? "?"}×${v.height ?? "?"} · ${fmtBytes(v.bytes)} · ${fmtTs(v.created_at)}${v.current ? " · CURRENT" : " · click to look at it"}">
       <img loading="lazy" src="${esc(v.thumb_url)}" alt=""><span class="${v.current ? "ok" : "dim"}">${"›".repeat(depth(v))}${esc(v.transform || "original")}</span></div>`).join("")}</div>
+    ${groups.map(g => `<div class="dim" style="margin-top:3px">derived · ${esc(g)} <span title="images a transform made from this photo that are not versions of it (crops, renderings); replaced when it runs again">(${derived.filter(d => d.transform === g).length})</span></div>
+    <div class="vers">${derived.map((d, i) => d.transform !== g ? "" : `<div class="ver der${d.version !== h.current_version ? " old" : ""}" data-der="${i}" title="${esc(d.key)} · ${d.width ?? "?"}×${d.height ?? "?"} · ${fmtBytes(d.bytes)} · ${fmtTs(d.created_at)}${d.version !== h.current_version ? " · from an earlier version" : ""}${d.data != null ? " · " + esc(JSON.stringify(d.data)) : ""}">
+      <img loading="lazy" src="${esc(d.thumb_url)}" alt=""><span class="dim">${esc(d.key)}</span></div>`).join("")}</div>`).join("")}
     <div style="display:flex;gap:4px;align-items:center;margin:2px 0"><select id="d-tf">${S.transforms.map(t => `<option value="${esc(t.name)}" title="${esc(t.description || "")}">${esc(t.name)} (${esc(t.kind)})</option>`).join("")}</select>
       <button id="d-run" ${p.deleted_at ? "disabled" : ""} title="queue this transform for this photo">run</button></div>
     ${h.intents.length ? `<table><thead><tr><th>transform</th><th>via</th><th>state</th><th class="n">age</th><th>result</th></tr></thead><tbody>${h.intents.map(i => {
       const r = i.results[i.results.length - 1];
       return `<tr><td>${esc(i.transform)}</td><td class="dim">${i.origin === "chain" ? `chain#${i.chain_position}` : "manual"}</td><td class="st-${esc(i.state)}">${esc(i.state)}</td><td class="n dim">${age((r || i).created_at)}</td>
         <td class="dim" style="max-width:150px;overflow:hidden;text-overflow:ellipsis" title="${esc(r ? summary(r) : "")}">${esc(r ? (r.output_version ? "→ new version " : "") + summary(r).slice(0, 80) : "")}</td></tr>`; }).join("")}</tbody></table>` : `<span class="dim">no transforms have run on this photo</span>`}`;
-  el.querySelectorAll("[data-ver]").forEach(v => v.onclick = async () => {
-    if (v.classList.contains("cur")) return;
-    await run("set current version", () => api("PUT", `/api/photos/${p.token}/current`, { version: v.dataset.ver }));
+  el.querySelectorAll("[data-ver]").forEach(v => v.onclick = () => {
+    const x = h.versions.find(y => y.token === v.dataset.ver);
+    LB.open(p, x.current ? null : { url: x.url, preview_url: x.preview_url, width: x.width, height: x.height, label: `version: ${x.transform || "original"}`, version: x.token });
+  });
+  el.querySelectorAll("[data-der]").forEach(v => {
+    const d = derived[+v.dataset.der], wrap = $("#detail .imgwrap");
+    v.onclick = () => LB.open(p, { url: d.url, preview_url: d.preview_url, width: d.width, height: d.height, label: `${d.transform} · ${d.key}` });
+    // where in the photo it came from, while the pointer is on it (only meaningful on the version it was made from)
+    const r = d.region?.length === 4 && d.version === h.current_version ? d.region.map(n => Math.max(0, Math.min(1, +n)) * 100) : null;
+    v.onmouseenter = () => { if (r && wrap) wrap.insertAdjacentHTML("beforeend", `<div class="rg" style="left:${r[0]}%;top:${r[1]}%;width:${r[2]}%;height:${r[3]}%"></div>`); };
+    v.onmouseleave = () => wrap?.querySelectorAll(".rg").forEach(n => n.remove());
   });
   $("#d-run").onclick = async () => { await run("queue " + $("#d-tf").value, () => api("POST", `/api/photos/${p.token}/intents`, { transform: $("#d-tf").value })); loadHistory(p); };
 }
-// Full-screen view of the open photo. Opens on the preview and swaps in the original once it has
-// loaded; zoom is relative to the original's pixels (1:1 = one image pixel per CSS pixel).
+// Full-screen view of the open photo, or of another image of it (`alt`: a version or a derived
+// image, {url, preview_url, width, height, label, version?}). Opens on the preview and swaps in the
+// full image once it has loaded; zoom is relative to its pixels (1:1 = one image pixel per CSS pixel).
 const LB = {
-  on: false, p: null, z: 1, x: 0, y: 0, fit: 1, ov: true,
+  on: false, p: null, alt: null, srcUrl: null, z: 1, x: 0, y: 0, fit: 1, ov: true,
   el() {
     let el = $("#lb"); if (el) return el;
     el = document.createElement("div"); el.id = "lb";
     el.innerHTML = `<div id="lb-bar"><b class="acc" id="lb-tok"></b><span class="dim" id="lb-info"></span><span class="sp"></span><span id="lb-z" class="dim"></span>
         <button data-k="0" title="0">fit</button><button data-k="1" title="1">1:1</button><button data-k="-" title="-">−</button><button data-k="+" title="+">+</button>
-        <button data-k="o" id="lb-ov" title="o: show / hide what transforms found">overlays</button><button data-k="y" title="y: copy the image to the clipboard (as PNG)">copy</button>
+        <button data-k="o" id="lb-ov" title="o: show / hide what transforms found">overlays</button><button data-k="y" title="y: copy the image to the clipboard (as PNG)">copy</button><button data-k="C" id="lb-cur" class="hide" title="make this version the photo's current one">make current</button>
         <a id="lb-open" target="_blank"><button>open</button></a><a id="lb-dl"><button>download</button></a><button data-k="Escape" title="esc">×</button></div>
       <div id="lb-stage"><div id="lb-wrap" class="imgwrap"></div></div><div id="lb-list"></div>`;
     document.body.appendChild(el);
@@ -744,27 +760,30 @@ const LB = {
     addEventListener("resize", () => { if (this.on) this.key("0"); });
     return el;
   },
-  dims() { const i = $("#lb-wrap img"); return [this.p.width || i?.naturalWidth || 1, this.p.height || i?.naturalHeight || 1]; },
-  open(p) { this.el().classList.add("on"); this.on = true; this.p = null; this.show(p); },
-  close() { $("#lb")?.classList.remove("on"); this.on = false; this.p = null; },
+  dims() { const i = $("#lb-wrap img"), s = this.alt || this.p; return [s.width || i?.naturalWidth || 1, s.height || i?.naturalHeight || 1]; },
+  open(p, alt = null) { this.el().classList.add("on"); this.on = true; this.p = null; this.alt = alt; this.show(p); },
+  close() { $("#lb")?.classList.remove("on"); this.on = false; this.p = null; this.alt = null; },
   // Same bytes as before (a live refresh, a transform's answer landing): keep the zoom, redraw what was found.
   show(p) {
-    const same = this.p && this.p.token === p.token && this.p.url === p.url;
-    this.p = p;
-    const w = $("#lb-wrap");
-    if (same) { w.querySelectorAll(".ov,.ol").forEach(n => n.remove()); w.insertAdjacentHTML("beforeend", overlaysHtml(p)); }
+    if (this.alt && this.p && this.p.token !== p.token) this.alt = null;   // moved on to another photo: show that photo
+    const a = this.alt, src = a || p, same = this.p && this.p.token === p.token && this.srcUrl === src.url;
+    this.p = p; this.srcUrl = src.url;
+    // What was found is drawn in fractions of the photo's current image, so only over that.
+    const w = $("#lb-wrap"), ov = a ? "" : overlaysHtml(p);
+    if (same) { w.querySelectorAll(".ov,.ol").forEach(n => n.remove()); w.insertAdjacentHTML("beforeend", ov); }
     else {
-      w.innerHTML = `<img src="${esc(p.preview_url || p.url)}" alt="" draggable="false">${overlaysHtml(p)}`;
+      w.innerHTML = `<img src="${esc(src.preview_url || src.url)}" alt="" draggable="false">${ov}`;
       const img = w.querySelector("img"), full = new Image();
-      img.onload = () => { if (this.p === p && !(p.width && p.height)) this.key("0"); };
-      full.onload = () => { if (this.p?.url === p.url && img.isConnected) img.src = full.src; };
-      full.src = p.url;
+      img.onload = () => { if (this.srcUrl === src.url && !(src.width && src.height)) this.key("0"); };
+      full.onload = () => { if (this.srcUrl === src.url && img.isConnected) img.src = full.src; };
+      full.src = src.url;
       this.key("0");
     }
     $("#lb-tok").textContent = p.token;
-    $("#lb-info").textContent = `${p.collection} · ${fmtTs(p.taken_at)} · ${p.width ?? "?"}×${p.height ?? "?"} · ${fmtBytes(p.bytes)}${S.cur >= 0 ? ` · ${S.cur + 1}/${S.photos.length}` : ""}`;
-    $("#lb-open").href = p.url; $("#lb-dl").href = p.url; $("#lb-dl").download = `${p.collection}-${p.token}`;
-    const items = overlayItems(p);
+    $("#lb-info").textContent = `${p.collection} · ${fmtTs(p.taken_at)}${a ? ` · ${a.label}` : ""} · ${src.width ?? "?"}×${src.height ?? "?"}${a ? "" : ` · ${fmtBytes(p.bytes)}`}${S.cur >= 0 ? ` · ${S.cur + 1}/${S.photos.length}` : ""}`;
+    $("#lb-open").href = src.url; $("#lb-dl").href = src.url; $("#lb-dl").download = `${p.collection}-${p.token}${a ? "-" + a.label.replace(/[^a-z0-9]+/gi, "-") : ""}`;
+    $("#lb-cur").classList.toggle("hide", !(a && a.version));
+    const items = a ? [] : overlayItems(p);
     $("#lb-list").innerHTML = items.map((it, i) => it.label ? `<span class="s-${it.state}" data-i="${i}" title="click: zoom to it">${esc(it.label)}</span>` : "").join("");
     $("#lb-list").querySelectorAll("span").forEach(sp => sp.onclick = () => this.frame(items[+sp.dataset.i]));
     $("#lb-ov").disabled = !items.length;
@@ -802,7 +821,7 @@ const LB = {
     try {
       // The clipboard takes PNG only, and the write must start inside the key press: hand it a promise.
       const png = (async () => {
-        const blob = await (await fetch(p.url, { credentials: "same-origin" })).blob();
+        const blob = await (await fetch((this.alt || p).url, { credentials: "same-origin" })).blob();
         if (blob.type === "image/png") return blob;
         const bmp = await createImageBitmap(blob, { imageOrientation: "from-image" });
         const c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height; c.getContext("2d").drawImage(bmp, 0, 0);
@@ -821,6 +840,7 @@ const LB = {
     else if (k === "-" || k === "_") this.zoom(this.z / 1.5);
     else if (k === "o") { this.ov = !this.ov; this.apply(); }
     else if (k === "y") this.copy();
+    else if (k === "C" && this.alt?.version) { const p = this.p, v = this.alt.version; this.close(); run("set current version", () => api("PUT", `/api/photos/${p.token}/current`, { version: v })); }
     else return false;
     return true;
   },

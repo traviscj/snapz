@@ -810,10 +810,13 @@ class SnapzServiceTest {
     val h = api("GET", "/api/photos/${p["token"]}/history")
     assertThat(h.list("intents").map { Triple(it["transform"], it["chain_position"], it["state"]) })
       .isEqualTo(listOf(Triple("barcodes", 0L, "ok"), Triple("crop-detections", 1L, "ok")))
-    // the crop changes geometry, so it is a side version: listed, but not current
-    val crop = h.list("versions").last()
-    assertThat(crop).containsEntry("transform", "crop-detections").containsEntry("current", false)
+    // the crop is not a version of the photo: it is derived from one, with where it came from
+    assertThat(h.list("versions")).hasSize(1)
+    val crop = h.list("derived").single()
+    assertThat(crop).containsEntry("transform", "crop-detections").containsEntry("key", "detections").containsEntry("version", h["current_version"])
     assertThat((crop["width"] as Long)).isLessThan(1200L)
+    @Suppress("UNCHECKED_CAST")
+    assertThat((crop["region"] as List<Number>)[0].toDouble()).isBetween(0.2, 0.5)
     assertThat(after["width"]).isEqualTo(1200L)
     assertThat(api("GET", "/api/photos?barcode=0016000275287").list("photos")).hasSize(1)
 
@@ -821,6 +824,63 @@ class SnapzServiceTest {
     val blank = upload("pantry", jpeg(color = Color.WHITE))
     runner.runPending()
     assertThat(api("GET", "/api/photos/${blank["token"]}/history").list("intents").map { it["state"] }).isEqualTo(listOf("ok", "skipped"))
+  }
+
+  @Test
+  fun `derived images hang off a version, are replaced by a re-run, and go with the photo`() {
+    api("POST", "/api/collections", mapOf("name" to "keys"))
+    api("PUT", "/api/transforms/cutouts", mapOf("kind" to "derive"))
+    assertThat(call("PUT", "/api/transforms/nope", mapOf("kind" to "bogus")).code).isEqualTo(400)
+    val p = upload("keys", jpeg(1600, 1200, Color.BLUE))
+    val t = p["token"]
+    fun queue() = api("POST", "/api/photos/$t/intents", mapOf("transform" to "cutouts"))["token"]
+    fun derive(intent: Any?, key: String, img: ByteArray, extra: String = "") = call("POST", "/api/intents/$intent/derived?key=$key$extra", raw = img)
+
+    // first run: two cutouts, one with its region and some data, then the answer
+    val i1 = queue()
+    val k1 = obj(derive(i1, "key-1", jpeg(300, 100, Color.GRAY), "&region=${enc("[0.1,0.2,0.3,0.1]")}&data=${enc("""{"bitting":"74774"}""")}"))
+    assertThat(k1).containsEntry("key", "key-1").containsEntry("transform", "cutouts").containsEntry("region", listOf(0.1, 0.2, 0.3, 0.1)).containsEntry("width", 300L)
+    assertThat(k1["data"]).isEqualTo(mapOf("bitting" to "74774"))
+    assertThat(derive(i1, "key-2", jpeg(320, 110, Color.DARK_GRAY)).code).isEqualTo(200)
+    assertThat(derive(i1, "bad key", jpeg()).code).isEqualTo(400)
+    assertThat(derive(i1, "key-3", jpeg(), "&region=${enc("[0.1,0.2,1.3,0.1]")}").code).isEqualTo(400)
+    assertThat(derive("nosuchintent", "key-1", jpeg()).code).isEqualTo(404)
+    api("POST", "/api/intents/$i1/results", mapOf("data" to mapOf("keys" to 2), "meta_patch" to mapOf("keys" to 2)))
+
+    var h = api("GET", "/api/photos/$t/history")
+    assertThat(h.list("derived").map { it["key"] }).isEqualTo(listOf("key-1", "key-2"))
+    assertThat(h.list("versions")).describedAs("derived images are not versions").hasSize(1)
+    val now = api("GET", "/api/photos/$t")
+    assertThat(now["width"]).describedAs("and never the photo itself").isEqualTo(1600L)
+    assertThat((now["meta"] as Map<*, *>)["keys"]).isEqualTo(2L)
+    // served like any other image of the photo, at every size
+    val img = call("GET", k1["url"] as String)
+    assertThat(img.header("Cache-Control")).contains("immutable")
+    assertThat(ImageIO.read(ByteArrayInputStream(img.body!!.bytes())).width).isEqualTo(300)
+    assertThat(call("GET", k1["thumb_url"] as String).header("Content-Type")).isEqualTo("image/jpeg")
+    assertThat(call("GET", "/blobs/$t?derived=nosuch").code).isEqualTo(404)
+
+    // a re-run that finds one key: key-1 is replaced in place (same token, new bytes), key-2 goes
+    val i2 = queue()
+    val again = obj(derive(i2, "key-1", jpeg(310, 105, Color.LIGHT_GRAY)))
+    assertThat(again).containsEntry("token", k1["token"]).containsEntry("width", 310L)
+    assertThat(api("GET", "/api/photos/$t/history").list("derived")).describedAs("until the run answers, the old set stands").hasSize(2)
+    api("POST", "/api/intents/$i2/results", mapOf("data" to mapOf("keys" to 1)))
+    h = api("GET", "/api/photos/$t/history")
+    assertThat(h.list("derived").map { it["key"] to it["width"] }).isEqualTo(listOf("key-1" to 310L))
+    assertThat(h.list("derived").single()["url"]).describedAs("new bytes, new pinned url").isNotEqualTo(k1["url"])
+
+    // a run that is skipped leaves what is there
+    val i3 = queue()
+    api("POST", "/api/intents/$i3/results", mapOf("status" to "skipped"))
+    assertThat(api("GET", "/api/photos/$t/history").list("derived")).hasSize(1)
+
+    // purging the photo takes its derived images, rows and blobs, with it
+    val sha = h.list("derived").single()["sha256"] as String
+    assertThat(blobs.original(sha)).exists()
+    api("DELETE", "/api/photos/$t")
+    api("POST", "/api/admin/purge?older_than_days=0")
+    assertThat(blobs.original(sha)).doesNotExist()
   }
 
   @Test

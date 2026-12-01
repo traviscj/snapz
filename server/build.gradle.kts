@@ -14,6 +14,8 @@ repositories {
 
 application {
   mainClass.set("tcj.snapz.SnapzAppKt")
+  // The server only uses java.awt to decode and scale images; without this a Mac shows it as an app (and gives it focus).
+  applicationDefaultJvmArgs = listOf("-Djava.awt.headless=true")
 }
 
 dependencies {
@@ -60,4 +62,5 @@ kotlin {
 
 tasks.withType<Test> {
   useJUnitPlatform()
+  jvmArgs("-Djava.awt.headless=true")
 }

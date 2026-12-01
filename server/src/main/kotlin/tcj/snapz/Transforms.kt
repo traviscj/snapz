@@ -93,10 +93,37 @@ data class IntentDto(
   val feed_sync_id: Long?,
 )
 
-data class PhotoHistory(val photo: String, val current_version: String?, val versions: List<VersionDto>, val intents: List<IntentDto>)
+/**
+ * An image made from a photo that is not a version of it (a crop, a rendering of what a transform
+ * found): attached to the version it was made from, never current, replaced when the transform
+ * runs again on that version.
+ */
+data class DerivedDto(
+  val token: String,
+  /** The version it was made from. */
+  val version: String?,
+  val transform: String,
+  val key: String,
+  /** Where in that version it came from: [x, y, w, h] as fractions of the upright image, if it is a part of it. */
+  val region: List<Double>?,
+  val data: Any?,
+  val sha256: String,
+  val content_type: String,
+  val bytes: Long,
+  val width: Int?,
+  val height: Int?,
+  val url: String,
+  val thumb_url: String,
+  val preview_url: String,
+  val created_at: String,
+)
+
+data class PhotoHistory(val photo: String, val current_version: String?, val versions: List<VersionDto>, val intents: List<IntentDto>, val derived: List<DerivedDto> = listOf())
 
 val RESULT_STATUSES = setOf("ok", "skipped", "halt", "error")
+val TRANSFORM_KINDS = setOf("extract", "rewrite", "derive")
 private val TRANSFORM_NAME = Regex("^[a-z0-9][a-z0-9_.-]{0,63}$")
+private val DERIVED_KEY = Regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 @Singleton
 class TransformStore @Inject constructor(
@@ -119,7 +146,7 @@ class TransformStore @Inject constructor(
   /** Workers call this on startup, so the library lists whatever is actually out there. */
   fun register(name: String, kind: String, description: String?, builtin: Boolean = false) {
     if (!TRANSFORM_NAME.matches(name)) throw BadRequestException("bad transform name '$name': want ${TRANSFORM_NAME.pattern}")
-    if (kind !in setOf("extract", "rewrite")) throw BadRequestException("kind must be extract or rewrite")
+    if (kind !in TRANSFORM_KINDS) throw BadRequestException("kind must be one of $TRANSFORM_KINDS")
     val now = clock.millis()
     db.tx { c ->
       val existing = c.select("SELECT builtin FROM transforms WHERE name = ?", listOf(name)) { it.getBoolean(1) }.firstOrNull()
@@ -318,6 +345,8 @@ class TransformStore @Inject constructor(
 
       var outputId: Long? = null
       if (photoCollection != null) {
+        // This answer is the transform's latest word on that version: derived images an earlier run left there go.
+        if (status == "ok") c.exec("DELETE FROM photo_derived WHERE version_id = ? AND transform = ? AND intent_id <> ?", listOf(i.versionId, i.transform, i.id))
         if (output != null) outputId = lineage.addVersion(c, i.photoId, i.versionId, i.transform, output, makeCurrent)
         if (metaPatch != null && status == "ok") photos.patchMeta(c, i.photoId, metaPatch)
       }
@@ -334,6 +363,47 @@ class TransformStore @Inject constructor(
       intents(c, "i.id = ?", listOf(i.id)).first()
     }
   }
+
+  /**
+   * Attaches (or replaces) one derived image on the version an intent read. The intent is answered
+   * separately, with a result: that is what says the set is complete and retires older ones.
+   */
+  fun addDerived(intentToken: String, key: String, blob: BlobInfo, region: List<Double>?, data: Any?): DerivedDto {
+    if (!DERIVED_KEY.matches(key)) throw BadRequestException("bad key '$key': want ${DERIVED_KEY.pattern}")
+    if (region != null && (region.size != 4 || region.any { it.isNaN() || it < 0.0 || it > 1.0 })) throw BadRequestException("region must be [x, y, w, h], each 0..1")
+    return db.tx { c ->
+      val i = c.select("SELECT id, photo_id, version_id, transform FROM transform_intents WHERE token = ? FOR UPDATE", listOf(intentToken)) { rs ->
+        object { val id = rs.getLong(1); val photoId = rs.getLong(2); val versionId = rs.getLong(3); val transform = rs.getString(4) }
+      }.firstOrNull() ?: throw NotFoundException("no intent '$intentToken'")
+      val photoToken = c.select("SELECT token FROM photos WHERE id = ? AND deleted_at_ms IS NULL", listOf(i.photoId)) { it.getString(1) }.firstOrNull()
+        ?: throw NotFoundException("the photo of intent '$intentToken' is gone")
+      val id = lineage.putDerived(c, i.photoId, i.versionId, i.transform, key, blob, region?.let(json::write), data?.let(json::write), i.id)
+      derived(c, photoToken, "d.id = ?", listOf(id)).first()
+    }
+  }
+
+  private fun derived(c: Connection, photoToken: String, where: String, args: List<Any?>): List<DerivedDto> =
+    c.select("SELECT d.*, v.token AS version_token FROM photo_derived d LEFT JOIN photo_versions v ON v.id = d.version_id WHERE $where ORDER BY d.transform, d.id", args) { rs ->
+      val t = rs.getString("token")
+      val pin = "derived=$t&v=${rs.getString("sha256").take(10)}"
+      DerivedDto(
+        token = t,
+        version = rs.getString("version_token"),
+        transform = rs.getString("transform"),
+        key = rs.getString("k"),
+        region = rs.getString("region")?.let { (json.parse(it) as? List<*>)?.mapNotNull { n -> (n as? Number)?.toDouble() } },
+        data = rs.getString("data")?.let(json::parse),
+        sha256 = rs.getString("sha256"),
+        content_type = rs.getString("content_type"),
+        bytes = rs.getLong("bytes"),
+        width = rs.intOrNull("width"),
+        height = rs.intOrNull("height"),
+        url = "/blobs/$photoToken?$pin",
+        thumb_url = "/blobs/$photoToken?$pin&size=thumb",
+        preview_url = "/blobs/$photoToken?$pin&size=preview",
+        created_at = iso(rs.getLong("created_at_ms")),
+      )
+    }
 
   fun history(photoToken: String): PhotoHistory = db.tx { c ->
     val (pid, _) = photos.idOf(c, photoToken)
@@ -357,7 +427,7 @@ class TransformStore @Inject constructor(
         created_at = iso(rs.getLong("created_at_ms")),
       )
     }
-    PhotoHistory(photoToken, tokens[current], versions, intents(c, "i.photo_id = ? ORDER BY i.id", listOf(pid)))
+    PhotoHistory(photoToken, tokens[current], versions, intents(c, "i.photo_id = ? ORDER BY i.id", listOf(pid)), derived(c, photoToken, "d.photo_id = ?", listOf(pid)))
   }
 
   /** Step back (or sideways) in the version tree. Nothing is deleted; "current" just moves. */
@@ -537,7 +607,10 @@ class TransformOutcome(
   val metaPatch: Map<String, Any?>? = null,
   val image: ByteArray? = null,
   val makeCurrent: Boolean = true,
+  val derived: List<DerivedOut> = listOf(),
 )
+
+class DerivedOut(val key: String, val image: ByteArray, val region: List<Double>? = null, val data: Any? = null)
 
 class Builtin(val name: String, val kind: String, val description: String, val run: (IntentDto, PhotoDto) -> TransformOutcome)
 
@@ -569,7 +642,7 @@ class Builtins @Inject constructor(
       val scale = minOf(1.0, 2048.0 / maxOf(img.width, img.height))
       TransformOutcome(image = blobs.encodeJpeg(scaled(img, scale)), data = mapOf("width" to (img.width * scale).toInt(), "height" to (img.height * scale).toInt()))
     },
-    Builtin("crop-detections", "rewrite", "Crops to the union of the detected boxes (meta.barcodes[].box) plus a margin. Changes geometry, so it is added as a side version and does not become current.") { intent, photo ->
+    Builtin("crop-detections", "derive", "Crops to the union of the detected boxes (meta.barcodes[].box) plus a margin, as a derived image of the photo.") { intent, photo ->
       val boxes = (photo.meta["barcodes"] as? List<*>).orEmpty().mapNotNull { ((it as? Map<*, *>)?.get("box") as? List<*>)?.mapNotNull { n -> (n as? Number)?.toDouble() }?.takeIf { b -> b.size == 4 } }
       if (boxes.isEmpty()) return@Builtin TransformOutcome("skipped", mapOf("reason" to "no detection boxes"))
       val margin = ((intent.params?.get("margin") as? Number)?.toDouble() ?: 0.35)
@@ -582,10 +655,8 @@ class Builtins @Inject constructor(
       if (cx1 - cx0 < 8 || cy1 - cy0 < 8) return@Builtin TransformOutcome("skipped", mapOf("reason" to "crop too small"))
       val crop = BufferedImage(cx1 - cx0, cy1 - cy0, BufferedImage.TYPE_INT_RGB)
       crop.createGraphics().apply { drawImage(img, -cx0, -cy0, null); dispose() }
-      TransformOutcome(
-        image = blobs.encodeJpeg(crop), makeCurrent = false,
-        data = mapOf("crop" to listOf(cx0.toDouble() / img.width, cy0.toDouble() / img.height, (cx1 - cx0).toDouble() / img.width, (cy1 - cy0).toDouble() / img.height)),
-      )
+      val region = listOf(cx0.toDouble() / img.width, cy0.toDouble() / img.height, (cx1 - cx0).toDouble() / img.width, (cy1 - cy0).toDouble() / img.height)
+      TransformOutcome(derived = listOf(DerivedOut("detections", blobs.encodeJpeg(crop), region)), data = mapOf("crop" to region))
     },
   )
 
@@ -722,6 +793,7 @@ class TransformRunner @Inject constructor(
     }
     try {
       val out = builtin.run(intent, photo)
+      for (d in out.derived) store.addDerived(intent.token, d.key, blobs.put(d.image), d.region, d.data)
       store.addResult(intent.token, out.status, out.data, out.metaPatch, null, WORKER, out.image?.let(blobs::put), out.makeCurrent)
     } catch (e: Exception) {
       logger.warn(e) { "transform ${intent.transform} failed on ${photo.token}" }

@@ -208,13 +208,19 @@ class BlobAction @Inject constructor(
 ) : WebAction {
   /**
    * Image bytes. `size=thumb` / `size=preview` serve a derived JPEG (falling back to the original
-   * when none can be made). `version=<token>` serves one specific version; `v=<anything>` is a cache-buster the
+   * when none can be made). `version=<token>` serves one specific version, `derived=<token>` an image derived from it; `v=<anything>` is a cache-buster the
    * API puts on URLs it hands out (it changes whenever the photo's current version does).
    */
   @Get("/blobs/{token}")
   @Authenticated(capabilities = [USER])
-  fun get(@PathParam token: String, @QueryParam size: String?, @QueryParam version: String?, @QueryParam v: String?): Response<ResponseBody> {
-    val (sha, contentType) = store.blobRef(ctx.photo(token), version)
+  fun get(
+    @PathParam token: String,
+    @QueryParam size: String?,
+    @QueryParam version: String?,
+    @QueryParam v: String?,
+    @QueryParam derived: String?,
+  ): Response<ResponseBody> {
+    val (sha, contentType) = store.blobRef(ctx.photo(token), version, derived)
     val thumb = when (size) {
       "thumb" -> blobs.thumbOrNull(sha)
       "preview" -> blobs.previewOrNull(sha)
@@ -553,6 +559,26 @@ class TransformActions @Inject constructor(
     return store.addResult(own(token), "ok", data?.let(json::parse), null, null, worker, blobs.put(body.toByteArray()), current != false)
   }
 
+  /**
+   * One image derived from the version an intent read (a crop, a rendering): the body is the image.
+   * Post each, then answer the intent with a result; that result retires what an earlier run left.
+   *   curl --data-binary @key-1.jpg "$U/api/intents/$I/derived?key=key-1&region=%5B0.1,0.2,0.3,0.1%5D"
+   */
+  @Post("/api/intents/{token}/derived")
+  @Authenticated(capabilities = [USER])
+  @ResponseContentType(JSON)
+  fun derived(
+    @PathParam token: String,
+    @QueryParam key: String?,
+    @QueryParam region: String?,
+    @QueryParam data: String?,
+    @RequestBody body: ByteString,
+  ): DerivedDto {
+    if (body.size == 0) throw BadRequestException("empty body: send the derived image bytes")
+    val box = region?.let { r -> (runCatching { json.parse(r) }.getOrNull() as? List<*>)?.map { (it as? Number)?.toDouble() ?: throw BadRequestException("region must be [x, y, w, h]") } ?: throw BadRequestException("region must be [x, y, w, h]") }
+    return store.addDerived(own(token), key ?: throw BadRequestException("key is required"), blobs.put(body.toByteArray()), box, data?.let(json::parse))
+  }
+
   /** Run pending built-in intents now instead of waiting for the next tick. */
   @Post("/api/transforms/run")
   @Authenticated(capabilities = [USER])
@@ -694,6 +720,7 @@ class InfoAction @Inject constructor(private val config: SnapzConfig, private va
         e("transform kind", "transforms.kind — what a transform hands back.",
           "extract" to "Data about the photo (result.data), optionally a meta_patch merged into photo.meta.",
           "rewrite" to "A new image: a child version of the one it read.",
+          "derive" to "Images made from the photo that are not versions of it (crops, renderings): attached to the version read, replaced on a re-run. May also answer with data and a meta_patch.",
         ),
         e("built-in transform", "Run in-process; anything else is an external worker consuming the intents feed.",
           *builtins.all.map { "${it.name} (${it.kind})" to it.description }.toTypedArray(),

@@ -224,6 +224,11 @@ class Snapz:
         return self.call("POST", f"/api/intents/{intent}/output", raw=image, timeout=120, query={
             "worker": worker, "data": json.dumps(data) if data is not None else None, "current": None if current else "false"})
 
+    def post_derived(self, intent, key, image, region=None, data=None):
+        """Attach one derived image (a crop, a rendering) to the version the intent read. Answer the intent with post_result afterwards."""
+        return self.call("POST", f"/api/intents/{intent}/derived", raw=image, timeout=120, query={
+            "key": key, "region": json.dumps(region) if region is not None else None, "data": json.dumps(data) if data is not None else None})
+
     def input_image(self, intent):
         """Bytes of the exact version an intent (a feed entry) was issued against."""
         req = urllib.request.Request(self.url + intent["input_url"], headers={"Authorization": f"Bearer {self.token}"})
@@ -311,10 +316,14 @@ def image_transform(name, kind="extract", description=None, current=True):
 
     extract: return data, or (data, meta_patch) to also merge keys into photo.meta.
     rewrite: return image bytes, or (bytes, data). `current=False` adds the version without
-             making it the photo's current one (do that for anything that changes geometry).
+             making it the photo's current one.
+    derive:  return items, (items, data) or (items, data, meta_patch); items is a list of
+             {"key": ..., "image": bytes, "region": [x, y, w, h] fractions or None, "data": ...}.
+             Each becomes a derived image of the photo (a crop, a rendering): attached to the
+             version read, never current, and replaced when the transform runs on it again.
     """
-    if kind not in ("extract", "rewrite"):
-        raise ValueError("kind must be extract or rewrite")
+    if kind not in ("extract", "rewrite", "derive"):
+        raise ValueError("kind must be extract, rewrite or derive")
 
     def deco(fn):
         _IMAGE_TRANSFORMS.append({"fn": fn, "name": name, "kind": kind, "description": description or (fn.__doc__ or "").strip() or None, "current": current})
@@ -342,6 +351,11 @@ def _work(t, sz, worker, dry_run, log, attempts=3, failures=None):
             if t["kind"] == "rewrite":
                 image, data = out if isinstance(out, tuple) else (out, None)
                 sz.post_output(intent["token"], image, data=data, worker=worker, current=t["current"])
+            elif t["kind"] == "derive":
+                items, data, patch = (tuple(out) + (None, None))[:3] if isinstance(out, tuple) else (out, None, None)
+                for it in items:
+                    sz.post_derived(intent["token"], it["key"], it["image"], region=it.get("region"), data=it.get("data"))
+                sz.post_result(intent["token"], data=data, meta_patch=patch, worker=worker)
             else:
                 data, patch = out if isinstance(out, tuple) else (out, None)
                 sz.post_result(intent["token"], data=data, meta_patch=patch, worker=worker)

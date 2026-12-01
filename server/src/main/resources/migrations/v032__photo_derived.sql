@@ -1,0 +1,22 @@
+CREATE TABLE photo_derived (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  token VARCHAR(32) NOT NULL,
+  photo_id BIGINT NOT NULL,
+  version_id BIGINT NOT NULL,
+  transform VARCHAR(64) NOT NULL,
+  k VARCHAR(64) NOT NULL,
+  sha256 CHAR(64) NOT NULL,
+  content_type VARCHAR(64) NOT NULL,
+  bytes BIGINT NOT NULL,
+  width INT NULL,
+  height INT NULL,
+  region VARCHAR(255) NULL,
+  data LONGTEXT NULL,
+  intent_id BIGINT NOT NULL,
+  created_at_ms BIGINT NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY u_token (token),
+  UNIQUE KEY u_key (version_id, transform, k),
+  KEY idx_photo (photo_id),
+  KEY idx_sha (sha256)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4

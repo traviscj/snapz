@@ -245,6 +245,24 @@ class Lineage @Inject constructor(private val clock: Clock, private val config: 
     return id
   }
 
+  /**
+   * An image made from one version of a photo that is not a version of it: a crop, a rendering of
+   * what was found. Keyed by (source version, transform, key), so running the transform again
+   * replaces it. Returns the row id.
+   */
+  fun putDerived(c: Connection, photoId: Long, versionId: Long, transform: String, key: String, blob: BlobInfo, region: String?, data: String?, intentId: Long): Long {
+    c.exec(
+      """
+      INSERT INTO photo_derived (token, photo_id, version_id, transform, k, sha256, content_type, bytes, width, height, region, data, intent_id, created_at_ms)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON DUPLICATE KEY UPDATE sha256 = VALUES(sha256), content_type = VALUES(content_type), bytes = VALUES(bytes), width = VALUES(width), height = VALUES(height),
+        region = VALUES(region), data = VALUES(data), intent_id = VALUES(intent_id), created_at_ms = VALUES(created_at_ms)
+      """.trimIndent(),
+      listOf(randomToken(), photoId, versionId, transform, key, blob.sha256, blob.contentType, blob.bytes, blob.width, blob.height, region, data, intentId, clock.millis()),
+    )
+    return c.select("SELECT id FROM photo_derived WHERE version_id = ? AND transform = ? AND k = ?", listOf(versionId, transform, key)) { it.getLong(1) }.first()
+  }
+
   /** Points the photo at a version: copies its blob columns onto the row and requeues it for the feed. */
   fun setCurrent(c: Connection, photoId: Long, versionId: Long) {
     val n = c.exec(
@@ -571,8 +589,12 @@ class PhotoStore @Inject constructor(
   }
 
   /** sha256 + content type for serving; soft-deleted photos stay viewable (the trash needs them). */
-  fun blobRef(token: String, version: String? = null): Pair<String, String> = db.tx { c ->
-    if (version == null) {
+  fun blobRef(token: String, version: String? = null, derived: String? = null): Pair<String, String> = db.tx { c ->
+    if (derived != null) {
+      c.select(
+        "SELECT d.sha256, d.content_type FROM photo_derived d JOIN photos p ON p.id = d.photo_id WHERE p.token = ? AND d.token = ?", listOf(token, derived),
+      ) { it.getString(1) to it.getString(2) }.firstOrNull() ?: throw NotFoundException("no derived image '$derived' of photo '$token'")
+    } else if (version == null) {
       c.select("SELECT sha256, content_type FROM photos WHERE token = ?", listOf(token)) { it.getString(1) to it.getString(2) }.firstOrNull()
         ?: throw NotFoundException("no photo '$token'")
     } else {
@@ -592,14 +614,17 @@ class PhotoStore @Inject constructor(
     val doomed = "SELECT id FROM photos WHERE deleted_at_ms IS NOT NULL AND deleted_at_ms <= ?"
     val shas = (
       c.select("SELECT DISTINCT sha256 FROM photos WHERE deleted_at_ms IS NOT NULL AND deleted_at_ms <= ?", listOf(cutoff)) { it.getString(1) } +
-        c.select("SELECT DISTINCT sha256 FROM photo_versions WHERE photo_id IN ($doomed)", listOf(cutoff)) { it.getString(1) }
+        c.select("SELECT DISTINCT sha256 FROM photo_versions WHERE photo_id IN ($doomed)", listOf(cutoff)) { it.getString(1) } +
+        c.select("SELECT DISTINCT sha256 FROM photo_derived WHERE photo_id IN ($doomed)", listOf(cutoff)) { it.getString(1) }
       ).distinct()
     // Intents and results are an event log and outlive the photo; its images do not.
+    c.exec("DELETE FROM photo_derived WHERE photo_id IN (SELECT id FROM ($doomed) d)", listOf(cutoff))
     c.exec("DELETE FROM photo_versions WHERE photo_id IN (SELECT id FROM ($doomed) d)", listOf(cutoff))
     val n = c.exec("DELETE FROM photos WHERE deleted_at_ms IS NOT NULL AND deleted_at_ms <= ?", listOf(cutoff))
     val orphans = shas.filter { sha ->
       c.select("SELECT 1 FROM photos WHERE sha256 = ? LIMIT 1", listOf(sha)) { 1 }.isEmpty() &&
-        c.select("SELECT 1 FROM photo_versions WHERE sha256 = ? LIMIT 1", listOf(sha)) { 1 }.isEmpty()
+        c.select("SELECT 1 FROM photo_versions WHERE sha256 = ? LIMIT 1", listOf(sha)) { 1 }.isEmpty() &&
+        c.select("SELECT 1 FROM photo_derived WHERE sha256 = ? LIMIT 1", listOf(sha)) { 1 }.isEmpty()
     }
     n to orphans
   }

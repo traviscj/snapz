@@ -44,7 +44,8 @@ feed so small scripts can turn, say, pantry UPC scans into order items.
 | collection | `slug` is the id. Soft-deleted; slug is freed for reuse. |
 | photo | row → blob by sha256 (`<blob_dir>/orig/ab/<sha>`, thumbs alongside). **copy** = new row, same blob; **move** = change collection; **delete** = trash (restorable), `POST /api/admin/purge` hard-deletes + GCs unreferenced blobs. `meta` is free-form JSON; `meta.barcodes[].value` is denormalized to `barcodes`. |
 | version | one stored image of a photo. The upload is the root; each image-rewriting transform adds a child of the version it read. The photo row mirrors the *current* version; `PUT /api/photos/{t}/current` moves it (nothing is deleted). |
-| transform | a named operation: `extract` (returns data, optionally a patch for `photo.meta`) or `rewrite` (returns a new image). Built-ins run in-process; anything else is an external worker. |
+| transform | a named operation: `extract` (returns data, optionally a patch for `photo.meta`), `rewrite` (returns a new image) or `derive` (returns images made from the photo). Built-ins run in-process; anything else is an external worker. |
+| derived image | an image made from one version of a photo that is not a version of it: a crop, a rendering of what a transform found. Keyed by (version, transform, key), with the region of the photo it came from and free-form data; never current; replaced when the transform runs on that version again; purged with the photo. |
 | intent / result | append-only events: "run T on photo P at version V" and what T answered. An intent's state is its latest result (`ok`/`skipped`/`halt`/`error`) or `pending`. |
 | record | generic JSON doc at `(ns, k)` — where transforms write derived state. |
 | token | `session` (web cookie), `device` (iOS), `script` (you mint these). SHA-256 hashes only. A script token can be pinned to one vault, read-only, and/or expiring. |
@@ -122,13 +123,14 @@ and folds them, in `taken_at` order, into a `stock` records namespace.
     GET|PATCH|DELETE /api/photos/{token}            PATCH {note?, meta?, taken_at?, collection?(=move)}
     POST   /api/photos/{token}/copy {collection}    POST /api/photos/{token}/restore
     POST   /api/photos/batch {op: move|copy|delete|restore, tokens: [...], collection?}   (all-or-nothing)
-    GET    /blobs/{token}[?size=thumb|preview][&version=<v>] URLs from the API carry ?v=<sha> and are immutable; a bare one revalidates
+    GET    /blobs/{token}[?size=thumb|preview][&version=<v> | &derived=<d>] URLs from the API carry ?v=<sha> and are immutable; a bare one revalidates
     GET    /api/photos/{token}/history              versions (tree) + intents with results
     POST   /api/photos/{token}/intents {transform, params?}      PUT /api/photos/{token}/current {version}
     GET    /api/transforms                          PUT /api/transforms/{name} {kind, description?}
     GET|PUT /api/collections/{slug}/transforms      the collection's chain: {transforms: [{transform, params?}]}
     GET    /api/intents?transform=                  pending work      POST /api/intents/{i}/results {status?, data?, meta_patch?, error?, worker?}
     POST   /api/intents/{i}/output?worker=&data=&current=   body = the rewritten image
+    POST   /api/intents/{i}/derived?key=&region=&data=      body = one derived image; then answer the intent with a result
     GET    /api/inbox                               inbox photos + collections ranked by probability
     GET    /api/info                                every product enum, with meanings
     GET    /api/records                             namespaces
@@ -227,7 +229,7 @@ Built-in (in-process, see the web UI's transforms tab):
 | `suggest-collection` | extract | ranks collections for the photo (see inbox) |
 | `barcodes` | extract | ZXing decode → `meta.barcodes` with boxes. Weaker than the phone's decoder; for web/CLI uploads |
 | `upright-2k` | rewrite | bakes EXIF rotation, caps the long side at 2048px; becomes current |
-| `crop-detections` | rewrite | crops to the detected boxes; a side version, not current (it changes geometry) |
+| `crop-detections` | derive | crops to the detected boxes, as a derived image (`detections`) of the photo |
 
 External workers consume `/_feeds/fetch/intents?transform=<name>` and post a result. With
 `scripts/snapz.py` that is a decorated function:
@@ -242,6 +244,10 @@ def dominant(intent, image, sz):      # image = bytes of the version the intent 
 @image_transform("gray", kind="rewrite")
 def gray(intent, image, sz):
     return new_image_bytes
+
+@image_transform("faces", kind="derive")
+def faces(intent, image, sz):         # items, or (items, data), or (items, data, meta_patch)
+    return [{"key": "face-1", "image": crop_bytes, "region": [0.1, 0.2, 0.3, 0.3], "data": {"score": 0.9}}]
 run()
 ```
 
