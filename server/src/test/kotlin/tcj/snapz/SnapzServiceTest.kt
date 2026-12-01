@@ -95,6 +95,10 @@ object FakeIdp {
   val accounts = java.util.concurrent.CopyOnWriteArrayList<Map<String, Any?>>()
 }
 
+object FakeCrowdsec {
+  val lapi = tcj.crowdsec.FakeLapi()
+}
+
 class SnapzTestModule : KAbstractModule() {
   override fun configure() {
     // SNAPZ_TEST_CONFIG layers a file over snapz-testing.yaml, e.g. to run the suite against MariaDB.
@@ -107,6 +111,8 @@ class SnapzTestModule : KAbstractModule() {
           bearer_audiences = listOf("snapz-cli"), admin_groups = listOf("snapz-admins"),
         ),
         pocket_id = PocketIdConfig(url = FakeIdp.issuer, api_key = "idp-key", users_group = "snapz-users"),
+        // Watcher only, as on a host whose firewall does the refusing. The test client is the trusted proxy.
+        crowdsec = tcj.crowdsec.CrowdsecConfig(lapi_url = FakeCrowdsec.lapi.url, machine_id = FakeCrowdsec.lapi.machineId, machine_password = FakeCrowdsec.lapi.machinePassword, strikes = 4),
       ),
     )
     install(MiskTestingServiceModule())
@@ -1119,6 +1125,39 @@ class SnapzServiceTest {
     assertThat(probe.body!!.string()).isEqualTo("unauthenticated")
     assertThat(probe.header("X-Content-Type-Options")).isEqualTo("nosniff")
     assertThat(call("GET", "/_feeds/cursors", token = null).code).isEqualTo(401)
+  }
+
+  @Test
+  fun `a scanner probing paths we never had is reported to crowdsec, honest signed-out traffic is not`() {
+    val alerts = FakeCrowdsec.lapi.alerts
+    alerts.clear()
+    fun from(ip: String, path: String, token: String? = null) = call("GET", path, token = token, headers = mapOf("X-Forwarded-For" to ip)).code
+    fun reportedIps(): List<Any?> {
+      Thread.sleep(300)   // reports leave on the library's own thread
+      return alerts.map { (it["source"] as Map<*, *>)["value"] }
+    }
+
+    // What browsers, crawlers and a stale dashboard tab ask for: refused, but nobody's fault.
+    repeat(3) {
+      for (p in listOf("/favicon.ico", "/robots.txt", "/apple-touch-icon-precomposed.png", "/.well-known/change-password", "/_admin/", "/_admin/api/service/metadata")) {
+        assertThat(from("192.0.2.10", p)).isEqualTo(401)
+      }
+    }
+    // Our own routes, signed out or with a bad token, are not probes either (an app with an expired token retries).
+    repeat(6) { assertThat(from("192.0.2.10", "/api/me")).isEqualTo(401) }
+    repeat(6) { assertThat(from("192.0.2.10", "/api/me", token = "expired")).isEqualTo(401) }
+    // Signed in, an unknown path is a 404-ish mistake, not a probe.
+    repeat(6) { from("192.0.2.10", "/no/such/page", token = "test-token") }
+    assertThat(reportedIps()).isEmpty()
+
+    for (p in listOf("/wp-login.php", "/wp-includes/about.php", "/.env")) assertThat(from("192.0.2.66", p)).isEqualTo(401)
+    assertThat(reportedIps()).describedAs("three is under the line").isEmpty()
+    assertThat(from("192.0.2.66", "/phpmyadmin/")).isEqualTo(401)
+    assertThat(reportedIps()).containsExactly("192.0.2.66")
+    assertThat((alerts[0]["scenario"])).isEqualTo("misk/unknown-path")
+    // No bouncer key here, but the reporter itself stops serving the address at once, even the page.
+    assertThat(from("192.0.2.66", "/")).isEqualTo(403)
+    assertThat(from("192.0.2.67", "/")).isEqualTo(200)
     assertThat(call("GET", "/_status", token = null).code).isEqualTo(200)
     assertThat(call("GET", "/_admin/").code).isEqualTo(200)
     val pinned = api("POST", "/api/tokens", mapOf("name" to "work-bot", "vault" to "personal"))["token"] as String

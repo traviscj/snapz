@@ -38,6 +38,12 @@ data class SnapzSettings(
   val oidc: OidcConfig? = null,
   /** Lets an invitation create the person's account at the identity provider. null = invitations only share; make accounts by hand. */
   val pocket_id: PocketIdConfig? = null,
+  /**
+   * CrowdSec on the same host (misk-crowdsec). With machine credentials, scanners probing paths this
+   * server has never had are reported and banned; with a bouncer key, listed addresses are refused
+   * here too (pointless behind a firewall bouncer). null = neither.
+   */
+  val crowdsec: tcj.crowdsec.CrowdsecConfig? = null,
   /** How long an invitation link can be used to set up a sign-in. */
   val invite_ttl_days: Long = 14,
   /** Static bearer tokens defined in config. For local dev / tests / first-boot bootstrap. */

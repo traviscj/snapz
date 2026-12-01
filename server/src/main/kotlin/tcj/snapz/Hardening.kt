@@ -67,7 +67,11 @@ class SecurityHeaders @Inject constructor(config: SnapzConfig) : NetworkIntercep
  * the admin capability, whatever misk would have let through.
  */
 @Singleton
-class DashboardGate @Inject constructor(private val caller: @JvmSuppressWildcards ActionScoped<MiskCaller?>) : NetworkInterceptor.Factory {
+class DashboardGate @Inject constructor(
+  private val caller: @JvmSuppressWildcards ActionScoped<MiskCaller?>,
+  private val crowdsec: tcj.crowdsec.Crowdsec,
+  private val address: tcj.crowdsec.ClientAddress,
+) : NetworkInterceptor.Factory {
   private val interceptor = object : NetworkInterceptor {
     override fun intercept(chain: NetworkChain) {
       val path = chain.httpCall.url.encodedPath
@@ -75,7 +79,9 @@ class DashboardGate @Inject constructor(private val caller: @JvmSuppressWildcard
       if (!open) {
         // Signed-out callers here are almost all scanners (/wp-login.php and friends). Answer them
         // directly: thrown, each one costs a 60-line stack trace in the log.
-        val who = caller.get() ?: return refuse(chain.httpCall)
+        val who = caller.get() ?: return refuse(chain.httpCall).also {
+          if (probe(path)) crowdsec.strike(address.of(chain.httpCall), "unknown-path")
+        }
         if (ADMIN !in who.capabilities) throw UnauthorizedException("${who.principal} is not an admin")
       } else if (path.startsWith("/_feeds/") && !path.startsWith("/_feeds/fetch/") && path != "/_feeds/status") {
         // Cursors, publishing and replication are shared, server-wide state: operators only.
@@ -86,6 +92,14 @@ class DashboardGate @Inject constructor(private val caller: @JvmSuppressWildcard
       chain.proceed(chain.httpCall)
     }
   }
+
+  /**
+   * Is a signed-out request for this path something only a scanner sends? Not the dashboard (a tab
+   * left open past its session keeps asking), and not what browsers, password managers and
+   * crawlers fetch from any site unprompted.
+   */
+  private fun probe(path: String) =
+    !path.startsWith("/_admin") && !path.startsWith("/.well-known/") && !path.startsWith("/apple-touch-icon") && path !in POLITE
 
   /** The reply misk gives for an UnauthenticatedException, without the exception. */
   private fun refuse(call: HttpCall) {
@@ -98,6 +112,7 @@ class DashboardGate @Inject constructor(private val caller: @JvmSuppressWildcard
 
   private companion object {
     val HEALTH = setOf("/_status", "/_liveness", "/_readiness")
+    val POLITE = setOf("/favicon.ico", "/robots.txt", "/sitemap.xml", "/ads.txt", "/security.txt", "/humans.txt")
   }
 }
 

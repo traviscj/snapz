@@ -27,6 +27,8 @@ class SnapzModule(private val config: SnapzConfig) : KAbstractModule() {
     findings.filter { it.fatal }.let { fatal ->
       check(fatal.isEmpty()) { "refusing to start: " + fatal.joinToString("; ") { it.message } }
     }
+    // First, so a banned address costs nothing further. Inert without credentials in the config.
+    install(tcj.crowdsec.CrowdsecModule(config.snapz.crowdsec ?: tcj.crowdsec.CrowdsecConfig()))
     multibind<NetworkInterceptor.Factory>().to<SecurityHeaders>()
     multibind<NetworkInterceptor.Factory>().to<DashboardGate>()
 

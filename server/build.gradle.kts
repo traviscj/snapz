@@ -22,6 +22,7 @@ dependencies {
   implementation(libs.miskAdmin)
   implementation(libs.miskConfig)
   implementation(libs.miskCore)
+  implementation(libs.miskCrowdsec)
   implementation(libs.miskFeedz)
   implementation(libs.miskInject)
   implementation(libs.miskJdbc)
@@ -33,6 +34,7 @@ dependencies {
   implementation(libs.zxingJavase)
 
   testImplementation(libs.miskTesting)
+  testImplementation(testFixtures(libs.miskCrowdsec))
   testImplementation(testFixtures(libs.miskOidc))
   testImplementation(platform(libs.junitBom))
   testImplementation(libs.junitApi)
