@@ -33,6 +33,8 @@ import wisp.deployment.TESTING
 object FakeIdp {
   @Volatile var user: Map<String, Any?> = mapOf()
   @Volatile var lastTokenForm: Map<String, String> = mapOf()
+  /** What was sent to the stand-in for Pushover's message API. */
+  val pushes = java.util.concurrent.CopyOnWriteArrayList<Map<String, String>>()
   val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
   val issuer get() = "http://127.0.0.1:${server.address.port}"
 
@@ -45,6 +47,13 @@ object FakeIdp {
     }
     server.createContext("/.well-known/openid-configuration") { ex ->
       reply(ex, """{"issuer":"$issuer","jwks_uri":"${tcj.oidc.FakeIdp.issuer}/jwks","authorization_endpoint":"$issuer/authorize","token_endpoint":"$issuer/token","userinfo_endpoint":"$issuer/userinfo"}""")
+    }
+    server.createContext("/pushover") { ex ->
+      pushes.add(String(ex.requestBody.readAllBytes()).split('&').associate {
+        val (k, v) = it.split('=', limit = 2)
+        k to URLDecoder.decode(v, Charsets.UTF_8)
+      })
+      reply(ex, """{"status":1}""")
     }
     server.createContext("/token") { ex ->
       lastTokenForm = String(ex.requestBody.readAllBytes()).split('&').associate {
@@ -111,6 +120,7 @@ class SnapzTestModule : KAbstractModule() {
           bearer_audiences = listOf("snapz-cli"), admin_groups = listOf("snapz-admins"),
         ),
         pocket_id = PocketIdConfig(url = FakeIdp.issuer, api_key = "idp-key", users_group = "snapz-users"),
+        pushover = PushoverConfig(token = "app-token", user = "user-key", api_url = FakeIdp.issuer + "/pushover"),
         rate_limits = RateLimits(writes_per_minute = 40, logins_per_minute = 10),
         // The test client itself (loopback, also the trusted proxy) and one address behind it.
         admin_networks = listOf("127.0.0.1/32", "192.0.2.200/32"),
@@ -528,7 +538,41 @@ class SnapzServiceTest {
     api("DELETE", "/api/photos/${p["token"]}")
     (clock as misk.time.FakeClock).add(java.time.Duration.ofDays(400))
     trashPurge.run()
+    assertThat(trashWarning.run(null)).isNull()
     assertThat(call("POST", "/api/photos/${p["token"]}/restore").code).isEqualTo(200)
+  }
+
+  @Inject lateinit var trashWarning: TrashWarningCron
+
+  @Test
+  fun `the morning before a purge the operator hears what will go`() {
+    val fake = clock as misk.time.FakeClock
+    fake.setNow(java.time.Instant.parse("2026-12-01T15:00:00Z"))
+    api("POST", "/api/collections", mapOf("slug" to "pantry", "name" to "Pantry"))
+    api("POST", "/api/collections", mapOf("slug" to "checks", "name" to "Checks"))
+    val doomed = listOf(upload("pantry", jpeg(40, 30)), upload("checks", jpeg(41, 30)), upload("checks", jpeg(42, 30)))
+    doomed.forEach { api("DELETE", "/api/photos/${it["token"]}") }
+    val kept = upload("pantry", jpeg(43, 30))
+
+    // Two mornings before: the next 03:47 run is still short of 30 days. Nothing to say.
+    fake.setNow(java.time.Instant.parse("2026-12-29T09:00:00Z"))
+    FakeIdp.pushes.clear()
+    assertThat(trashWarning.run(30)).isNull()
+    assertThat(FakeIdp.pushes).isEmpty()
+
+    // The morning before: tomorrow 03:47 is past 30 days for the three, not for one trashed only now.
+    fake.setNow(java.time.Instant.parse("2026-12-31T09:00:00Z"))
+    api("DELETE", "/api/photos/${kept["token"]}")
+    val said = trashWarning.run(30)
+    assertThat(said).isEqualTo("3 trash items will be purged tomorrow at 03:47 (checks 2, pantry 1). Trashed 30+ days ago; restore to keep.")
+    assertThat(FakeIdp.pushes).hasSize(1)
+    assertThat(FakeIdp.pushes[0]).containsEntry("token", "app-token").containsEntry("user", "user-key").containsEntry("title", "snapz trash").containsEntry("message", said)
+
+    // And the run it warned about takes exactly those.
+    fake.setNow(java.time.Instant.parse("2027-01-01T03:47:00Z"))
+    trashPurge.run(30)
+    assertThat(doomed.map { call("POST", "/api/photos/${it["token"]}/restore").code }).containsOnly(404)
+    assertThat(call("POST", "/api/photos/${kept["token"]}/restore").code).isEqualTo(200)
   }
 
   @Test

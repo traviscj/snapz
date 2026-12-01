@@ -45,6 +45,8 @@ data class SnapzSettings(
    * references): gone for good. null = trash is kept until someone calls `POST /api/admin/purge`.
    */
   val trash_purge_days: Int? = null,
+  /** Where operator notices go (the day-before trash warning). null = they are only logged. */
+  val pushover: PushoverConfig? = null,
   /**
    * Prometheus metrics (JVM, Jetty, connection pool, per-action latency and status) on
    * http://127.0.0.1:<port>/metrics: loopback only, for a scraper on the host or a proxy that

@@ -602,6 +602,14 @@ class PhotoStore @Inject constructor(
     n to orphans
   }
 
+  /** What a purge with this cutoff would destroy: trashed photos per collection, every vault. */
+  fun trashedBefore(cutoffMs: Long): Map<String, Int> = db.tx { c ->
+    c.select(
+      "SELECT c.slug, COUNT(*) FROM photos p JOIN collections c ON c.id = p.collection_id WHERE p.deleted_at_ms IS NOT NULL AND p.deleted_at_ms <= ? GROUP BY c.slug",
+      listOf(cutoffMs),
+    ) { it.getString(1) to it.getInt(2) }.toMap()
+  }
+
   /** [vaultId] null = every vault. [collection] is a slug in [collectionVaultId]. */
   fun feed(after: Long, limit: Int, shard: Int?, shardCount: Int?, vaultId: Long?, collectionVaultId: Long, collection: String?): List<PhotoDto> = db.tx { c ->
     val (cond, shardArgs) = shardCond("p", shard, shardCount)

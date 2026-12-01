@@ -69,6 +69,7 @@ class SnapzModule(private val config: SnapzConfig) : KAbstractModule() {
     install(misk.cron.CronModule(java.time.ZoneId.of(config.snapz.timezone)))
     install(misk.cron.CronEntryModule.create<DeadCredentialsCron>())
     install(misk.cron.CronEntryModule.create<TrashPurgeCron>())
+    install(misk.cron.CronEntryModule.create<TrashWarningCron>())
     install(misk.cron.CronEntryModule.create<RateLimitPruneCron>())
 
     // Buckets live in the database (v031), so a restart does not hand everyone a fresh budget.

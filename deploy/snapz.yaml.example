@@ -37,6 +37,10 @@ snapz:
   #   logins_per_minute: 20
   # Optional: empty the trash on a schedule (nightly). Without it, trash stays until an admin purges it.
   # trash_purge_days: 30
+  # Optional: operator notices by Pushover. With trash_purge_days: at 09:00, what the next purge will destroy.
+  # pushover:
+  #   token: CHANGEME      # an application token
+  #   user: CHANGEME       # your user key
   # Optional: Prometheus metrics on http://127.0.0.1:9108/metrics (loopback only; proxy or scrape from the host).
   # metrics_port: 9108
   # Optional: the operator's dashboard (/_admin/ and misk's other pages) only from these networks; from
