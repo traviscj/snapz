@@ -741,6 +741,11 @@ class WebUiAction @Inject constructor(private val resources: ResourceLoader) : W
   @ResponseContentType(MediaTypes.TEXT_HTML)
   fun index(): String = resources.utf8("classpath:/web/index.html") ?: throw NotFoundException("web ui not bundled")
 
+  /** misk's dashboard pages link this and ship no icon of their own. */
+  @Get("/static/favicon.ico")
+  @Unauthenticated
+  fun favicon(): Response<ResponseBody> = icon()
+
   @Get("/icon.png")
   @Unauthenticated
   fun icon(): Response<ResponseBody> {

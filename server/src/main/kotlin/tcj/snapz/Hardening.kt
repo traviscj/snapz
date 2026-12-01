@@ -26,7 +26,7 @@ class SecurityHeaders @Inject constructor(config: SnapzConfig) : NetworkIntercep
       call.setResponseHeader("X-Content-Type-Options", "nosniff")
       call.setResponseHeader("Referrer-Policy", "no-referrer")
       val path = call.url.encodedPath
-      val own = path == "/" || OWN_PREFIXES.any { path.startsWith(it) }
+      val own = path == "/" || (OWN_PREFIXES.any { path.startsWith(it) } && !path.startsWith(MISK_API))
       // The feeds page is shown as a tab (an iframe) of the admin dashboard, so it alone may be framed, by us.
       val framed = path == FEEDS_PAGE
       call.setResponseHeader("X-Frame-Options", if (own && !framed) "DENY" else "SAMEORIGIN")
@@ -56,6 +56,8 @@ class SecurityHeaders @Inject constructor(config: SnapzConfig) : NetworkIntercep
     const val DASHBOARD_CSP = "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: https:; frame-ancestors 'self'"
     /** Everything snapz itself serves; any other path belongs to misk. */
     val OWN_PREFIXES = listOf("/api/", "/auth/", "/_feeds/", "/blobs/", "/invite/", "/icon.png")
+    /** The one corner of /api/ that is misk's: pages its dashboard frames. */
+    const val MISK_API = "/api/dashboard/"
     const val FEEDS_PAGE = "/_feeds/ui"
     const val BLOB_CSP = "default-src 'none'; sandbox; frame-ancestors 'none'"
   }
