@@ -71,7 +71,12 @@ class DashboardGate @Inject constructor(
   private val caller: @JvmSuppressWildcards ActionScoped<MiskCaller?>,
   private val crowdsec: tcj.crowdsec.Crowdsec,
   private val address: tcj.crowdsec.ClientAddress,
+  config: SnapzConfig,
 ) : NetworkInterceptor.Factory {
+  private val adminNetworks = config.snapz.admin_networks.takeIf { it.isNotEmpty() }?.let { nets ->
+    tcj.crowdsec.IpSet().also { set -> nets.forEach { check(set.add(it)) { "admin_networks: '$it' is not an address or CIDR" } } }
+  }
+
   private val interceptor = object : NetworkInterceptor {
     override fun intercept(chain: NetworkChain) {
       val path = chain.httpCall.url.encodedPath
@@ -80,6 +85,10 @@ class DashboardGate @Inject constructor(
       val misks = path.startsWith("/api/") && path.endsWith("/metadata")
       val open = !misks && (path == "/" || SecurityHeaders.OWN_PREFIXES.any { path.startsWith(it) } || path in HEALTH)
       if (!open) {
+        if (adminNetworks != null && address.of(chain.httpCall) !in adminNetworks) {
+          if (caller.get() == null && probe(path)) crowdsec.strike(address.of(chain.httpCall), "unknown-path")
+          return absent(chain.httpCall)
+        }
         // Signed-out callers here are almost all scanners (/wp-login.php and friends). Answer them
         // directly: thrown, each one costs a 60-line stack trace in the log.
         val who = caller.get() ?: return refuse(chain.httpCall).also {
@@ -103,6 +112,13 @@ class DashboardGate @Inject constructor(
    */
   private fun probe(path: String) =
     !path.startsWith("/_admin") && !path.startsWith("/.well-known/") && !path.startsWith("/apple-touch-icon") && path !in POLITE
+
+  /** Outside the admin networks the dashboard is not refused, it is not there. */
+  private fun absent(call: HttpCall) {
+    call.statusCode = 404
+    call.setResponseHeader("Content-Type", "text/plain;charset=utf-8")
+    call.takeResponseBody()?.use { it.writeUtf8("not found") }
+  }
 
   /** The reply misk gives for an UnauthenticatedException, without the exception. */
   private fun refuse(call: HttpCall) {

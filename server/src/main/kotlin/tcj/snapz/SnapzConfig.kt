@@ -39,6 +39,12 @@ data class SnapzSettings(
   /** Lets an invitation create the person's account at the identity provider. null = invitations only share; make accounts by hand. */
   val pocket_id: PocketIdConfig? = null,
   /**
+   * Networks (addresses or CIDRs) the operator's dashboard may be reached from: misk's /_admin/ and
+   * everything else that is not snapz's own API. From anywhere else those paths do not exist, signed
+   * in or not. Empty = no restriction. The API the app and web client use is not affected.
+   */
+  val admin_networks: List<String> = listOf(),
+  /**
    * CrowdSec on the same host (misk-crowdsec). With machine credentials, scanners probing paths this
    * server has never had are reported and banned; with a bouncer key, listed addresses are refused
    * here too (pointless behind a firewall bouncer). null = neither.

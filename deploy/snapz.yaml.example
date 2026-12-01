@@ -31,6 +31,9 @@ snapz:
   #   url: http://127.0.0.1:1411        # Pocket ID's API as this server reaches it
   #   api_key: CHANGEME                 # Pocket ID's STATIC_API_KEY: an admin key, guard it like one
   #   users_group: snapz-users          # = one of allowed_groups above
+  # Optional: the operator's dashboard (/_admin/ and misk's other pages) only from these networks; from
+  # anywhere else it answers 404 whoever asks. The API the app and web client use is unaffected.
+  # admin_networks: [203.0.113.7/32]
   # Optional: CrowdSec on this host. With a machine login, scanners (signed-out requests for paths this
   # server has never had) are reported and banned for every bouncer, the firewall's included. Add
   # bouncer_key only where no firewall bouncer runs. List your own networks in exempt: CrowdSec's

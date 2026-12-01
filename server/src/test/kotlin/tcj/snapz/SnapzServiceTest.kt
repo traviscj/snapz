@@ -111,6 +111,8 @@ class SnapzTestModule : KAbstractModule() {
           bearer_audiences = listOf("snapz-cli"), admin_groups = listOf("snapz-admins"),
         ),
         pocket_id = PocketIdConfig(url = FakeIdp.issuer, api_key = "idp-key", users_group = "snapz-users"),
+        // The test client itself (loopback, also the trusted proxy) and one address behind it.
+        admin_networks = listOf("127.0.0.1/32", "192.0.2.200/32"),
         // Watcher only, as on a host whose firewall does the refusing. The test client is the trusted proxy.
         crowdsec = tcj.crowdsec.CrowdsecConfig(lapi_url = FakeCrowdsec.lapi.url, machine_id = FakeCrowdsec.lapi.machineId, machine_password = FakeCrowdsec.lapi.machinePassword, strikes = 4),
       ),
@@ -477,6 +479,26 @@ class SnapzServiceTest {
 
     api("DELETE", "/api/tokens/${(created["id"] as Long)}")
     assertThat(call("GET", "/api/me", token = token).code).isEqualTo(401)
+  }
+
+  @Test
+  fun `the dashboard exists only on the admin networks, the api everywhere`() {
+    fun from(ip: String, path: String, token: String? = "test-token") = call("GET", path, token = token, headers = mapOf("X-Forwarded-For" to ip))
+    for (p in listOf("/_admin/", "/_admin/feedz/", "/api/service/metadata", "/no/such/page")) {
+      assertThat(from("192.0.2.10", p).code).describedAs("$p from elsewhere, as an admin").isEqualTo(404)
+      assertThat(from("192.0.2.10", p, token = null).code).describedAs("$p from elsewhere, signed out").isEqualTo(404)
+    }
+    assertThat(from("192.0.2.10", "/_admin/").body!!.string()).isEqualTo("not found")
+    assertThat(from("192.0.2.200", "/_admin/").code).isEqualTo(200)
+    assertThat(from("192.0.2.200", "/api/service/metadata").code).isEqualTo(200)
+    assertThat(from("192.0.2.200", "/_admin/", token = null).code).describedAs("the right network still has to sign in").isEqualTo(401)
+    // A forwarded header naming an allowed address, behind a stranger's own claim, is still the stranger.
+    assertThat(from("192.0.2.200, 192.0.2.10", "/_admin/").code).isEqualTo(404)
+    // snapz's own API, admin routes included, is for the app and the web client wherever they are.
+    assertThat(from("192.0.2.10", "/api/me").code).isEqualTo(200)
+    assertThat(from("192.0.2.10", "/api/tokens").code).isEqualTo(200)
+    assertThat(from("192.0.2.10", "/", token = null).code).isEqualTo(200)
+    assertThat(from("192.0.2.10", "/_status", token = null).code).isEqualTo(200)
   }
 
   @Test
@@ -1172,7 +1194,7 @@ class SnapzServiceTest {
     // What browsers, crawlers and a stale dashboard tab ask for: refused, but nobody's fault.
     repeat(3) {
       for (p in listOf("/favicon.ico", "/robots.txt", "/apple-touch-icon-precomposed.png", "/.well-known/change-password", "/_admin/", "/_admin/api/service/metadata")) {
-        assertThat(from("192.0.2.10", p)).isEqualTo(401)
+        assertThat(from("192.0.2.10", p)).describedAs("outside the admin networks: not there").isEqualTo(404)
       }
     }
     // Our own routes, signed out or with a bad token, are not probes either (an app with an expired token retries).
@@ -1182,9 +1204,9 @@ class SnapzServiceTest {
     repeat(6) { from("192.0.2.10", "/no/such/page", token = "test-token") }
     assertThat(reportedIps()).isEmpty()
 
-    for (p in listOf("/wp-login.php", "/wp-includes/about.php", "/.env")) assertThat(from("192.0.2.66", p)).isEqualTo(401)
+    for (p in listOf("/wp-login.php", "/wp-includes/about.php", "/.env")) assertThat(from("192.0.2.66", p)).isEqualTo(404)
     assertThat(reportedIps()).describedAs("three is under the line").isEmpty()
-    assertThat(from("192.0.2.66", "/phpmyadmin/")).isEqualTo(401)
+    assertThat(from("192.0.2.66", "/phpmyadmin/")).isEqualTo(404)
     assertThat(reportedIps()).containsExactly("192.0.2.66")
     assertThat((alerts[0]["scenario"])).isEqualTo("misk/unknown-path")
     // No bouncer key here, but the reporter itself stops serving the address at once, even the page.
