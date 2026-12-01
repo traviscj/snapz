@@ -46,3 +46,53 @@ jobs:
           open("/tmp/page.js", "w").write("\n".join(re.findall(r"<script>(.*?)</script>", s, re.S)))
           PY
           node --check /tmp/page.js
+
+  # Push to main, tests green -> the server. Runs only where a deployment is set up: repository
+  # variable DEPLOY_ENABLED=true and an environment "production" (limited to main) holding
+  # DEPLOY_TARGET (user@host), DEPLOY_SSH_KEY and DEPLOY_KNOWN_HOSTS. The key can do one thing on
+  # the host: hand a build to deploy/receive.sh. See deploy/README-push-deploy.md.
+  deploy:
+    needs: [server, scripts]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: did the server change?
+        id: diff
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # Unknown or rewritten history: deploy. iOS-, script- or docs-only pushes: nothing to restart.
+          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null && git diff --quiet "$BEFORE" "$GITHUB_SHA" -- server deploy/receive.sh deploy/activate.sh; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"; echo "server unchanged: nothing to deploy"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: build
+        if: steps.diff.outputs.changed == 'true'
+        working-directory: server
+        run: |
+          . bin/activate-hermit
+          hermit install
+          gradle installDist --no-daemon
+          echo "$GITHUB_SHA" > build/install/snapz/REVISION
+      - name: ship
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          DEPLOY_TARGET: ${{ secrets.DEPLOY_TARGET }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+          tar -C server/build/install/snapz -cf - . |
+            ssh -T -i "$RUNNER_TEMP/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" "$DEPLOY_TARGET"
+          rm -f "$RUNNER_TEMP/key"
