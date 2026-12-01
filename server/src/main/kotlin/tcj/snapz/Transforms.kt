@@ -57,6 +57,7 @@ data class VersionDto(
   val current: Boolean,
   val url: String,
   val thumb_url: String,
+  val preview_url: String,
   val created_at: String,
 )
 
@@ -352,6 +353,7 @@ class TransformStore @Inject constructor(
         current = rs.getLong("id") == current,
         url = "/blobs/$photoToken?version=$t",
         thumb_url = "/blobs/$photoToken?version=$t&size=thumb",
+        preview_url = "/blobs/$photoToken?version=$t&size=preview",
         created_at = iso(rs.getLong("created_at_ms")),
       )
     }

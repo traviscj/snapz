@@ -68,9 +68,25 @@ input:focus,textarea:focus,select:focus{outline:1px solid var(--acc);outline-off
 code{background:var(--bg3);padding:0 3px}
 .imgwrap{position:relative;display:inline-block;max-width:100%;line-height:0}
 .imgwrap img{margin:0!important}
-.bx{position:absolute;border:2px solid var(--ok);box-shadow:0 0 0 1px #000a;pointer-events:none}
-.bx span{position:absolute;left:-2px;bottom:100%;background:var(--ok);color:#000;font-size:10px;line-height:1.2;padding:0 3px;white-space:nowrap;font-weight:700}
-.bx.live{border-style:dashed}
+.imgwrap>img{cursor:zoom-in}
+/* Overlays: one SVG in a 0..1 box stretched over the image (strokes stay 1.5px at any zoom), labels as HTML on top. */
+.ov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.ov *{fill:none;stroke:var(--c);stroke-width:1.5px;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.ov .ln{stroke-width:1px;opacity:.85}.ov .live{stroke-dasharray:4 3}
+.ol{position:absolute;transform:translateY(-100%);background:var(--c);color:#000;font-size:calc(10px / var(--z,1));line-height:1.2;padding:0 calc(3px / var(--z,1));white-space:nowrap;font-weight:700;pointer-events:none}
+.s-ok{--c:var(--ok)}.s-marginal{--c:var(--warn)}.s-unknown,.s-error{--c:var(--bad)}.s-{--c:var(--acc)}
+.noov .ov,.noov .ol{display:none}
+/* Lightbox: the photo over everything, wheel to zoom about the cursor, drag to pan. */
+#lb{position:fixed;inset:0;z-index:20;background:#000;display:none;flex-direction:column}
+#lb.on{display:flex}
+#lb-bar{display:flex;gap:6px;align-items:center;padding:2px 8px;background:var(--bg2);border-bottom:1px solid var(--line);flex:none;white-space:nowrap}
+#lb-bar .sp{flex:1}
+#lb-stage{flex:1;position:relative;overflow:hidden;cursor:grab;touch-action:none;user-select:none}
+#lb-stage.drag{cursor:grabbing}
+#lb-wrap{position:absolute;left:0;top:0;transform-origin:0 0;line-height:0;max-width:none}
+#lb-wrap img{display:block;width:100%;height:100%;-webkit-user-drag:none;cursor:inherit}
+#lb-list{flex:none;display:flex;gap:2px 10px;flex-wrap:wrap;padding:1px 8px;background:var(--bg2);border-top:1px solid var(--line);max-height:5.2em;overflow:auto}
+#lb-list span{color:var(--c);cursor:pointer}#lb-list span:hover{text-decoration:underline}
 /* Phones: collections become a short strip on top, the detail panel a full-screen sheet. */
 @media (max-width:700px){
 #top{flex-wrap:wrap;gap:4px 8px}#who{display:none}
@@ -606,12 +622,31 @@ async function reopenDetail() {
   showDetail(p);
   if (i >= 0) requestAnimationFrame(() => $(`[data-i="${i}"]`)?.scrollIntoView({ block: "nearest" }));
 }
-// Detected regions (meta.barcodes[].box = [x, y, w, h] fractions of the upright image) as overlays.
-function boxesHtml(p) {
-  return (p.meta?.barcodes || []).filter(b => Array.isArray(b.box) && b.box.length === 4).map(b => {
-    const [x, y, w, h] = b.box.map(v => Math.max(0, Math.min(1, +v)) * 100);
-    return `<div class="bx${b.source === "live" ? " live" : ""}" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%"><span>${esc(b.symbology || "?")} ${esc(b.value)}</span></div>`;
-  }).join("");
+// Things found in the photo, drawn over it. Every coordinate is a fraction of the upright image:
+// meta.barcodes[].box = [x, y, w, h], and meta.overlays[] = {kind, label, state, box, poly: [[x, y]…],
+// lines: [[[x, y], [x, y]…]…]} from any transform (state ok / marginal / unknown / error picks the colour).
+function overlayItems(p) {
+  const f = v => Math.max(0, Math.min(1, +v)), pt = q => Array.isArray(q) && q.length === 2 && q.every(Number.isFinite);
+  const box = b => Array.isArray(b) && b.length === 4 && b.every(v => Number.isFinite(+v)) ? b.map(f) : null;
+  const out = [];
+  for (const b of p.meta?.barcodes || []) if (box(b.box)) out.push({ state: "ok", label: `${b.symbology || "?"} ${b.value}`, box: box(b.box), live: b.source === "live" });
+  for (const o of Array.isArray(p.meta?.overlays) ? p.meta.overlays : []) {
+    if (!o || typeof o !== "object") continue;
+    const it = { state: ["ok", "marginal", "unknown", "error"].includes(o.state) ? o.state : "", label: o.label == null ? "" : String(o.label), box: box(o.box),
+      poly: Array.isArray(o.poly) && o.poly.length > 2 && o.poly.every(pt) ? o.poly : null,
+      lines: (Array.isArray(o.lines) ? o.lines : []).filter(l => Array.isArray(l) && l.length > 1 && l.every(pt)) };
+    if (it.box || it.poly || it.lines.length) out.push(it);
+  }
+  return out;
+}
+function overlaysHtml(p) {
+  const items = overlayItems(p); if (!items.length) return "";
+  const pts = a => a.map(q => `${+q[0]},${+q[1]}`).join(" ");
+  const at = it => it.box ? [it.box[0], it.box[1]] : it.poly ? [Math.min(...it.poly.map(q => q[0])), Math.min(...it.poly.map(q => q[1]))] : it.lines[0][0];
+  return `<svg class="ov" viewBox="0 0 1 1" preserveAspectRatio="none">${items.map(it => `<g class="s-${it.state}">${
+      it.poly ? `<polygon points="${pts(it.poly)}"/>` : it.box ? `<rect${it.live ? ' class="live"' : ""} x="${it.box[0]}" y="${it.box[1]}" width="${it.box[2]}" height="${it.box[3]}"/>` : ""}${
+      (it.lines || []).map(l => `<polyline class="ln" points="${pts(l)}"/>`).join("")}</g>`).join("")}</svg>`
+    + items.map((it, i) => { const [x, y] = at(it); return it.label ? `<div class="ol s-${it.state}" data-ol="${i}" style="left:${x * 100}%;top:${y * 100}%">${esc(it.label)}</div>` : ""; }).join("");
 }
 // click = focus + open detail; cmd/ctrl-click = toggle; shift-click = range
 function pick(i, ev) {
@@ -642,7 +677,7 @@ function showDetail(p) {
   ].filter(Boolean);
   d.innerHTML = `<div style="display:flex;gap:4px;margin-bottom:3px"><b class="acc" style="flex:1">${esc(p.token)}</b>
       <a href="${esc(p.url)}" target="_blank"><button>open</button></a><a href="${esc(p.url)}" download="${esc(p.collection)}-${esc(p.token)}"><button>download</button></a><button id="d-close">×</button></div>
-    <div style="text-align:center;margin-bottom:4px"><div class="imgwrap"><img src="${esc(p.url)}" alt="">${boxesHtml(p)}</div></div>
+    <div style="text-align:center;margin-bottom:4px"><div class="imgwrap"><img id="d-img" src="${esc(p.preview_url || p.url)}" alt="" title="click, Enter or z: full screen">${overlaysHtml(p)}</div></div>
     ${S.sug[p.token] ? `<div class="dim">file under <span title="P(collection | photo): naive Bayes over how past photos were filed — see the info tab">(1–9)</span></div>
       <div class="sug">${S.sug[p.token].slice(0, 9).map((g, i) => `<button data-file="${esc(g.collection)}" style="flex:${Math.max(0.15, g.p)} 1 0;${i === 0 ? "font-weight:700;padding:5px 6px" : ""}" title="${pct(g.p)}"><i style="width:${g.p * 100}%"></i><b>${i + 1} ${esc(g.collection)}</b> <small class="dim">${pct(g.p)}</small></button>`).join("")}</div>` : ""}
     <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd title="${esc(v)}">${esc(v)}</dd>`).join("")}</dl>
@@ -652,6 +687,8 @@ function showDetail(p) {
     <button id="d-save" ${p.deleted_at ? "disabled" : ""}>save note</button>
     <div class="dim" style="margin-top:3px">meta</div><pre>${esc(JSON.stringify(p.meta, null, 1))}</pre>`;
   $("#d-close").onclick = closeDetail;
+  $("#d-img").onclick = () => LB.open(p);
+  if (LB.on) LB.show(p);
   d.querySelectorAll("[data-file]").forEach(b => b.onclick = () => startFiling(b.dataset.file, S.sel.size ? [...S.sel] : [p.token]));
   loadHistory(p);
   $("#d-save").onclick = async () => {
@@ -682,7 +719,113 @@ async function loadHistory(p) {
   });
   $("#d-run").onclick = async () => { await run("queue " + $("#d-tf").value, () => api("POST", `/api/photos/${p.token}/intents`, { transform: $("#d-tf").value })); loadHistory(p); };
 }
-function closeDetail(sync = true) { $("#detail")?.classList.remove("on"); S.openTok = null; if (sync) syncUrl(); }
+// Full-screen view of the open photo. Opens on the preview and swaps in the original once it has
+// loaded; zoom is relative to the original's pixels (1:1 = one image pixel per CSS pixel).
+const LB = {
+  on: false, p: null, z: 1, x: 0, y: 0, fit: 1, ov: true,
+  el() {
+    let el = $("#lb"); if (el) return el;
+    el = document.createElement("div"); el.id = "lb";
+    el.innerHTML = `<div id="lb-bar"><b class="acc" id="lb-tok"></b><span class="dim" id="lb-info"></span><span class="sp"></span><span id="lb-z" class="dim"></span>
+        <button data-k="0" title="0">fit</button><button data-k="1" title="1">1:1</button><button data-k="-" title="-">−</button><button data-k="+" title="+">+</button>
+        <button data-k="o" id="lb-ov" title="o: show / hide what transforms found">overlays</button><button data-k="y" title="y: copy the image to the clipboard (as PNG)">copy</button>
+        <a id="lb-open" target="_blank"><button>open</button></a><a id="lb-dl"><button>download</button></a><button data-k="Escape" title="esc">×</button></div>
+      <div id="lb-stage"><div id="lb-wrap" class="imgwrap"></div></div><div id="lb-list"></div>`;
+    document.body.appendChild(el);
+    el.querySelectorAll("[data-k]").forEach(b => b.onclick = () => { this.key(b.dataset.k); b.blur(); });
+    const st = $("#lb-stage");
+    st.addEventListener("wheel", ev => { ev.preventDefault(); this.zoom(this.z * Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0015)), ev.clientX, ev.clientY); }, { passive: false });
+    st.addEventListener("dblclick", ev => this.zoom(Math.abs(this.z - 1) < 1e-3 ? this.fit : 1, ev.clientX, ev.clientY));
+    let drag = null;
+    st.addEventListener("pointerdown", ev => { drag = { px: ev.clientX, py: ev.clientY, x: this.x, y: this.y }; st.setPointerCapture(ev.pointerId); st.classList.add("drag"); });
+    st.addEventListener("pointermove", ev => { if (!drag) return; this.x = drag.x + ev.clientX - drag.px; this.y = drag.y + ev.clientY - drag.py; this.apply(); });
+    const up = () => { drag = null; st.classList.remove("drag"); };
+    st.addEventListener("pointerup", up); st.addEventListener("pointercancel", up);
+    addEventListener("resize", () => { if (this.on) this.key("0"); });
+    return el;
+  },
+  dims() { const i = $("#lb-wrap img"); return [this.p.width || i?.naturalWidth || 1, this.p.height || i?.naturalHeight || 1]; },
+  open(p) { this.el().classList.add("on"); this.on = true; this.p = null; this.show(p); },
+  close() { $("#lb")?.classList.remove("on"); this.on = false; this.p = null; },
+  // Same bytes as before (a live refresh, a transform's answer landing): keep the zoom, redraw what was found.
+  show(p) {
+    const same = this.p && this.p.token === p.token && this.p.url === p.url;
+    this.p = p;
+    const w = $("#lb-wrap");
+    if (same) { w.querySelectorAll(".ov,.ol").forEach(n => n.remove()); w.insertAdjacentHTML("beforeend", overlaysHtml(p)); }
+    else {
+      w.innerHTML = `<img src="${esc(p.preview_url || p.url)}" alt="" draggable="false">${overlaysHtml(p)}`;
+      const img = w.querySelector("img"), full = new Image();
+      img.onload = () => { if (this.p === p && !(p.width && p.height)) this.key("0"); };
+      full.onload = () => { if (this.p?.url === p.url && img.isConnected) img.src = full.src; };
+      full.src = p.url;
+      this.key("0");
+    }
+    $("#lb-tok").textContent = p.token;
+    $("#lb-info").textContent = `${p.collection} · ${fmtTs(p.taken_at)} · ${p.width ?? "?"}×${p.height ?? "?"} · ${fmtBytes(p.bytes)}${S.cur >= 0 ? ` · ${S.cur + 1}/${S.photos.length}` : ""}`;
+    $("#lb-open").href = p.url; $("#lb-dl").href = p.url; $("#lb-dl").download = `${p.collection}-${p.token}`;
+    const items = overlayItems(p);
+    $("#lb-list").innerHTML = items.map((it, i) => it.label ? `<span class="s-${it.state}" data-i="${i}" title="click: zoom to it">${esc(it.label)}</span>` : "").join("");
+    $("#lb-list").querySelectorAll("span").forEach(sp => sp.onclick = () => this.frame(items[+sp.dataset.i]));
+    $("#lb-ov").disabled = !items.length;
+    this.apply();
+  },
+  apply() {
+    const w = $("#lb-wrap"), [iw, ih] = this.dims();
+    w.style.width = iw + "px"; w.style.height = ih + "px";
+    w.style.transform = `translate(${this.x}px,${this.y}px) scale(${this.z})`;
+    w.style.setProperty("--z", this.z);
+    w.classList.toggle("noov", !this.ov); $("#lb-ov").classList.toggle("on", this.ov && !$("#lb-ov").disabled);
+    w.querySelector("img").style.imageRendering = this.z >= 3 ? "pixelated" : "";
+    $("#lb-z").textContent = `${Math.round(this.z * 100)}%`;
+  },
+  // Zoom to z keeping the image point under (cx, cy) (client px; default the stage centre) where it is.
+  zoom(z, cx, cy) {
+    const r = $("#lb-stage").getBoundingClientRect();
+    cx = (cx ?? r.left + r.width / 2) - r.left; cy = (cy ?? r.top + r.height / 2) - r.top;
+    z = Math.max(this.fit * 0.5, Math.min(16, z));
+    this.x = cx - (cx - this.x) * z / this.z; this.y = cy - (cy - this.y) * z / this.z; this.z = z;
+    this.apply();
+  },
+  // Fit the fractional rectangle [x, y, w, h] (default: the whole image) in the stage.
+  frame(it) {
+    const b = !it ? [0, 0, 1, 1] : it.box || (q => { const xs = q.map(v => v[0]), ys = q.map(v => v[1]); return [Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)]; })(it.poly || it.lines.flat());
+    const r = $("#lb-stage").getBoundingClientRect(), [iw, ih] = this.dims(), pad = it ? 0.8 : 1;
+    const z = Math.min(r.width / (Math.max(b[2], 1e-4) * iw), r.height / (Math.max(b[3], 1e-4) * ih)) * pad;
+    if (!it) this.fit = z;
+    this.z = Math.min(16, z);
+    this.x = r.width / 2 - (b[0] + b[2] / 2) * iw * this.z; this.y = r.height / 2 - (b[1] + b[3] / 2) * ih * this.z;
+    this.apply();
+  },
+  async copy() {
+    const p = this.p;
+    try {
+      // The clipboard takes PNG only, and the write must start inside the key press: hand it a promise.
+      const png = (async () => {
+        const blob = await (await fetch(p.url, { credentials: "same-origin" })).blob();
+        if (blob.type === "image/png") return blob;
+        const bmp = await createImageBitmap(blob, { imageOrientation: "from-image" });
+        const c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height; c.getContext("2d").drawImage(bmp, 0, 0);
+        return new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error("could not encode")), "image/png"));
+      })();
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+      say(`copied ${p.token} to the clipboard`, "ok");
+    } catch (e) { say(`copy failed: ${e.message}`, "bad"); }
+  },
+  // -> true when the key was the lightbox's
+  key(k) {
+    if (k === "Escape" || k === "z" || k === "Enter") this.close();
+    else if (k === "0" || k === "f") this.frame(null);
+    else if (k === "1") this.zoom(1);
+    else if (k === "+" || k === "=") this.zoom(this.z * 1.5);
+    else if (k === "-" || k === "_") this.zoom(this.z / 1.5);
+    else if (k === "o") { this.ov = !this.ov; this.apply(); }
+    else if (k === "y") this.copy();
+    else return false;
+    return true;
+  },
+};
+function closeDetail(sync = true) { if (LB.on) LB.close(); $("#detail")?.classList.remove("on"); S.openTok = null; if (sync) syncUrl(); }
 
 async function batch(op) {
   // With nothing selected, keyboard ops act on the focused photo.
@@ -905,6 +1048,12 @@ function photoKeys(ev) {
   if (S.view === "grid") { const g = $("#grid"); if (g) perRow = getComputedStyle(g).gridTemplateColumns.split(" ").length; }
   const go = i => { if (!n) return; i = Math.max(0, Math.min(n - 1, i)); pick(i, ev.shiftKey ? { shiftKey: true } : null); $(`[data-i="${i}"]`)?.scrollIntoView({ block: "nearest" }); };
   const k = ev.key;
+  if (LB.on) {  // full screen: its own keys, plus moving to the next / previous photo
+    if (LB.key(k)) ev.preventDefault();
+    else if (k === "ArrowRight" || k === "l") go(S.cur + 1);
+    else if (k === "ArrowLeft" || k === "h") go(S.cur - 1);
+    return;
+  }
   if (S.pending) {  // the verb step owns the keyboard until it is answered
     if (/^[1-9]$/.test(k)) choosePending(+k - 1);
     else if (k === "0" || k === "Enter") choosePending(-1);
@@ -913,6 +1062,7 @@ function photoKeys(ev) {
     ev.preventDefault(); return;
   }
   if (k === "t") labelSelection();
+  else if ((k === "Enter" || k === "z") && $("#detail").classList.contains("on") && S.openTok) { const p = S.photos.find(x => x.token === S.openTok); if (p) LB.open(p); }
   else if (k === "ArrowRight" || k === "l") go(S.cur + 1);
   else if (k === "ArrowLeft" || k === "h") go(S.cur - 1);
   else if (k === "ArrowDown" || k === "j") go(S.cur + perRow);
@@ -1105,7 +1255,7 @@ function setTab(tab, push = true) {
   S.tab = tab; stopPoll();
   syncUrl(push);
   document.querySelectorAll("#top .tab").forEach(t => t.classList.toggle("on", t.dataset.tab === tab));
-  $("#st-keys").textContent = tab === "photos" ? "live · 1–9 file (inbox) · t label · ←↑↓→ move · x sel · ⇧click range · ⌘click toggle · m move · c copy · ⌫ del · v view · +/- size · esc" : "";
+  $("#st-keys").textContent = tab === "photos" ? "live · 1–9 file (inbox) · t label · ←↑↓→ move · x sel · ⇧click range · ⌘click toggle · m move · c copy · ⌫ del · v view · z zoom · +/- size · esc" : "";
   if (tab === "photos") {
     photosShell();
     // Feed positions first, then the snapshot: anything in between is re-applied, never missed.

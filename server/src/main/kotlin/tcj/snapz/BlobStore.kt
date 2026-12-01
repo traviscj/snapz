@@ -19,16 +19,19 @@ data class BlobInfo(val sha256: String, val contentType: String, val bytes: Long
 
 /**
  * Content-addressed originals on local disk: <blob_dir>/orig/ab/<sha256>, plus derived JPEG
- * thumbnails at <blob_dir>/thumb/ab/<sha256>.jpg. Photo rows reference blobs by sha256, so copy is
+ * thumbnails at <blob_dir>/thumb/ab/<sha256>.jpg and (made on first request) previews at
+ * <blob_dir>/preview/ab/<sha256>.jpg. Photo rows reference blobs by sha256, so copy is
  * a row insert and identical uploads dedupe.
  */
 @Singleton
 class BlobStore @Inject constructor(config: SnapzConfig) {
   private val root = File(config.snapz.blob_dir)
   private val thumbPx = config.snapz.thumb_px
+  private val previewPx = config.snapz.preview_px
 
   fun original(sha: String) = File(root, "orig/${sha.substring(0, 2)}/$sha")
   private fun thumb(sha: String) = File(root, "thumb/${sha.substring(0, 2)}/$sha.jpg")
+  private fun preview(sha: String) = File(root, "preview/${sha.substring(0, 2)}/$sha.jpg")
 
   fun put(data: ByteArray): BlobInfo {
     val contentType = sniff(data) ?: throw BadRequestException("not a recognized image (jpeg/png/heic/webp/gif)")
@@ -41,7 +44,7 @@ class BlobStore @Inject constructor(config: SnapzConfig) {
       Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
     val dims = try {
-      makeThumb(sha, data)
+      makeScaled(data, thumbPx, 0.8f, thumb(sha))
     } catch (e: Exception) {
       logger.warn { "no thumbnail for $sha ($contentType): $e" }
       null
@@ -50,13 +53,17 @@ class BlobStore @Inject constructor(config: SnapzConfig) {
   }
 
   /** Thumbnail if one exists or can be made; null for formats ImageIO can't decode (HEIC). */
-  fun thumbOrNull(sha: String): File? {
-    val t = thumb(sha)
+  fun thumbOrNull(sha: String): File? = derivedOrNull(sha, thumb(sha), thumbPx, 0.8f)
+
+  /** Mid-size JPEG (longest side preview_px), made the first time it is asked for; null as for thumbnails. */
+  fun previewOrNull(sha: String): File? = derivedOrNull(sha, preview(sha), previewPx, 0.85f)
+
+  private fun derivedOrNull(sha: String, t: File, px: Int, quality: Float): File? {
     if (t.exists()) return t
     val o = original(sha)
     if (!o.exists()) return null
     return try {
-      makeThumb(sha, o.readBytes())
+      makeScaled(o.readBytes(), px, quality, t)
       t.takeIf { it.exists() }
     } catch (e: Exception) {
       null
@@ -107,10 +114,14 @@ class BlobStore @Inject constructor(config: SnapzConfig) {
   fun delete(sha: String) {
     original(sha).delete()
     thumb(sha).delete()
+    preview(sha).delete()
   }
 
-  /** Writes the thumbnail; returns display (orientation-corrected) width x height of the original. */
-  private fun makeThumb(sha: String, data: ByteArray): Pair<Int, Int>? {
+  /**
+   * Writes a JPEG of the image, upright, longest side at most [px], to [t]; returns display
+   * (orientation-corrected) width x height of the original.
+   */
+  private fun makeScaled(data: ByteArray, px: Int, quality: Float, t: File): Pair<Int, Int>? {
     val orientation = exifOrientation(data)
     ImageIO.createImageInputStream(ByteArrayInputStream(data)).use { input ->
       val readers = ImageIO.getImageReaders(input)
@@ -122,10 +133,10 @@ class BlobStore @Inject constructor(config: SnapzConfig) {
         val h = reader.getHeight(0)
         val param = reader.defaultReadParam
         // Decode at reduced resolution: a 12MP original never needs to be fully in memory.
-        val sub = maxOf(1, minOf(w, h) / (thumbPx * 2))
+        val sub = maxOf(1, minOf(w, h) / (px * 2))
         param.setSourceSubsampling(sub, sub, 0, 0)
         val img = orient(reader.read(0, param), orientation)
-        val scale = minOf(1.0, thumbPx.toDouble() / maxOf(img.width, img.height))
+        val scale = minOf(1.0, px.toDouble() / maxOf(img.width, img.height))
         val tw = maxOf(1, (img.width * scale).toInt())
         val th = maxOf(1, (img.height * scale).toInt())
         val out = BufferedImage(tw, th, BufferedImage.TYPE_INT_RGB)
@@ -134,15 +145,14 @@ class BlobStore @Inject constructor(config: SnapzConfig) {
           drawImage(img, 0, 0, tw, th, java.awt.Color.WHITE, null)
           dispose()
         }
-        val t = thumb(sha)
         t.parentFile.mkdirs()
-        val tmp = File(t.parentFile, "$sha.tmp-${randomToken(6)}")
+        val tmp = File(t.parentFile, "${t.name}.tmp-${randomToken(6)}")
         val writer = ImageIO.getImageWritersByFormatName("jpeg").next()
         ImageIO.createImageOutputStream(tmp).use { ios ->
           writer.output = ios
           val wp = writer.defaultWriteParam.apply {
             compressionMode = ImageWriteParam.MODE_EXPLICIT
-            compressionQuality = 0.8f
+            compressionQuality = quality
           }
           writer.write(null, IIOImage(out, null, null), wp)
           writer.dispose()

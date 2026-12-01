@@ -283,6 +283,15 @@ class SnapzServiceTest {
     assertThat(timg.width).isEqualTo(400)
     assertThat(timg.height).isEqualTo(300)
 
+    // The mid-size rendition a detail pane shows: made on first request, its own ETag.
+    assertThat(p["preview_url"] as String).contains("size=preview")
+    val preview = call("GET", p["preview_url"] as String)
+    assertThat(preview.header("Content-Type")).isEqualTo("image/jpeg")
+    assertThat(preview.header("Cache-Control")).contains("immutable")
+    assertThat(preview.header("ETag")).isNotEqualTo(full.header("ETag")).isNotEqualTo(thumb.header("ETag"))
+    val pimg = ImageIO.read(ByteArrayInputStream(preview.body!!.bytes()))
+    assertThat(pimg.width to pimg.height).isEqualTo(800 to 600)
+
     val notModified = http.newCall(
       Request.Builder().url(url("/blobs/${p["token"]}")).header("Authorization", "Bearer test-token").header("If-None-Match", full.header("ETag")!!).build()
     ).execute()

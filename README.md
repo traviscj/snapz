@@ -122,7 +122,7 @@ and folds them, in `taken_at` order, into a `stock` records namespace.
     GET|PATCH|DELETE /api/photos/{token}            PATCH {note?, meta?, taken_at?, collection?(=move)}
     POST   /api/photos/{token}/copy {collection}    POST /api/photos/{token}/restore
     POST   /api/photos/batch {op: move|copy|delete|restore, tokens: [...], collection?}   (all-or-nothing)
-    GET    /blobs/{token}[?size=thumb][&version=<v>] URLs from the API carry ?v=<sha> and are immutable; a bare one revalidates
+    GET    /blobs/{token}[?size=thumb|preview][&version=<v>] URLs from the API carry ?v=<sha> and are immutable; a bare one revalidates
     GET    /api/photos/{token}/history              versions (tree) + intents with results
     POST   /api/photos/{token}/intents {transform, params?}      PUT /api/photos/{token}/current {version}
     GET    /api/transforms                          PUT /api/transforms/{name} {kind, description?}
@@ -255,6 +255,16 @@ A chain applies to photos entering the collection from then on. For the ones alr
 
 `scripts/transform_examples.py` has both, implemented with macOS `sips`. Rewrites that change
 geometry should pass `current=False`: detection boxes are fractions of the image they were found in.
+
+### overlays
+
+A transform can draw on the photo without rewriting it: put `overlays` in its `meta_patch`, as
+`[{kind, label, state, box: [x, y, w, h], poly: [[x, y], …], lines: [[[x, y], [x, y], …], …]}]`, every
+coordinate a fraction of the upright image (as `meta.barcodes[].box` is). `state` picks the colour:
+`ok`, `marginal`, `unknown`, `error`, or none. The web UI draws them, with the barcode boxes, over
+the detail pane's preview and in the full-screen view (click the photo, `Enter` or `z`: wheel zooms
+about the cursor, drag pans, `0` fit, `1` 1:1, `o` overlays, `y` copy as PNG, `←` `→` next / previous;
+clicking a label in the bottom strip zooms to it).
 
 ### reading photos with a vision model
 

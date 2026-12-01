@@ -58,6 +58,7 @@ data class PhotoDto(
   val current_version: String?,
   val url: String,
   val thumb_url: String,
+  val preview_url: String,
   val created_at: String,
   val updated_at: String,
   val deleted_at: String?,
@@ -339,6 +340,7 @@ class PhotoStore @Inject constructor(
       // transform swaps the current version.
       url = "/blobs/$token?v=${rs.getString("sha256").take(10)}",
       thumb_url = "/blobs/$token?size=thumb&v=${rs.getString("sha256").take(10)}",
+      preview_url = "/blobs/$token?size=preview&v=${rs.getString("sha256").take(10)}",
       created_at = iso(rs.getLong("created_at_ms")),
       updated_at = iso(rs.getLong("updated_at_ms")),
       deleted_at = isoOrNull(rs.longOrNull("deleted_at_ms")),

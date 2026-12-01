@@ -31,6 +31,8 @@ data class SnapzSettings(
   /** Data shards assigned at write time; consumer shards map onto these by modulus. */
   val feed_shards: Int = 16,
   val thumb_px: Int = 400,
+  /** Longest side of `size=preview`: what a detail pane shows before anyone asks for the original. */
+  val preview_px: Int = 800,
   /** Custom URL scheme the iOS app registers; /auth/callback redirects to <scheme>://auth?code=. */
   val ios_redirect_scheme: String = "snapz",
   val session_ttl_days: Long = 60,

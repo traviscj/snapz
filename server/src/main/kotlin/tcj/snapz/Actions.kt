@@ -207,18 +207,22 @@ class BlobAction @Inject constructor(
   private val ctx: VaultContext,
 ) : WebAction {
   /**
-   * Image bytes. `size=thumb` serves the derived JPEG (falls back to the original when none can
-   * be made). `version=<token>` serves one specific version; `v=<anything>` is a cache-buster the
+   * Image bytes. `size=thumb` / `size=preview` serve a derived JPEG (falling back to the original
+   * when none can be made). `version=<token>` serves one specific version; `v=<anything>` is a cache-buster the
    * API puts on URLs it hands out (it changes whenever the photo's current version does).
    */
   @Get("/blobs/{token}")
   @Authenticated(capabilities = [USER])
   fun get(@PathParam token: String, @QueryParam size: String?, @QueryParam version: String?, @QueryParam v: String?): Response<ResponseBody> {
     val (sha, contentType) = store.blobRef(ctx.photo(token), version)
-    val thumb = if (size == "thumb") blobs.thumbOrNull(sha) else null
+    val thumb = when (size) {
+      "thumb" -> blobs.thumbOrNull(sha)
+      "preview" -> blobs.previewOrNull(sha)
+      else -> null
+    }
     val file = thumb ?: blobs.original(sha)
     if (!file.exists()) throw NotFoundException("blob for '$token' is missing on disk")
-    val etag = "\"${if (thumb != null) "t-" else ""}$sha\""
+    val etag = "\"${if (thumb != null) "${size!![0]}-" else ""}$sha\""
     val headers = Headers.Builder()
       .add("Content-Type", if (thumb != null) "image/jpeg" else contentType)
       .add("ETag", etag)
@@ -615,6 +619,7 @@ class InfoAction @Inject constructor(private val config: SnapzConfig, private va
         "session_ttl_days" to s.session_ttl_days,
         "max_upload_bytes" to s.max_upload_bytes,
         "thumb_px" to s.thumb_px,
+        "preview_px" to s.preview_px,
         "feed_publish_interval_ms" to s.feed_publish_interval_ms,
         "feed_shards" to s.feed_shards,
         "transform_interval_ms" to s.transform_interval_ms,
@@ -721,7 +726,7 @@ class InfoAction @Inject constructor(private val config: SnapzConfig, private va
           "qty" to "true = the action takes a quantity (meta.qty).",
           "e.g. pantry" to "consume (stock -= qty) / out (stock = 0) / purchase (stock += qty) / count (stock = qty), as registered and interpreted by scripts/pantry_orders.py.",
         ),
-        e("blob size", "GET /blobs/{token}?size=", "(none)" to "Original bytes.", "thumb" to "JPEG, longest side thumb_px; falls back to the original when none can be made."),
+        e("blob size", "GET /blobs/{token}?size=", "(none)" to "Original bytes.", "thumb" to "JPEG, longest side thumb_px; falls back to the original when none can be made.", "preview" to "JPEG, longest side preview_px, made on first request; same fallback."),
       ),
     )
   }
