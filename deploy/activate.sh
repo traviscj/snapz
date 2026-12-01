@@ -9,7 +9,7 @@ PREV="$LIVE.prev"
 LOG="${SNAPZ_DEPLOY_LOG:-/var/log/snapz-deploy.log}"
 HEALTH="${SNAPZ_HEALTH_URL:-http://127.0.0.1:8788/auth/info}"
 UNIT="${SNAPZ_UNIT:-snapz}"
-[ -r /etc/default/snapz-deploy ] && . /etc/default/snapz-deploy   # SNAPZ_DB, SNAPZ_BLOB_DIR, DEST for the backup
+[ -r /etc/default/snapz-deploy ] && . /etc/default/snapz-deploy   # SNAPZ_DB, SNAPZ_BLOB_DIR, DEST for the backup; SNAPZ_CONFIG to migrate before the swap
 
 exec 9>/run/snapz-deploy.lock
 flock -n 9 || { echo "deploy: another one is running"; exit 75; }
@@ -34,6 +34,17 @@ fi
 
 rm -rf "$LIVE.new"; cp -r "$S" "$LIVE.new"
 chown -R root:root "$LIVE.new"; chmod -R u=rwX,go=rX "$LIVE.new"; chmod 755 "$LIVE.new/bin/snapz"
+
+# Schema first, with the new build, while the old one is still serving: a migration that fails
+# stops here with nothing swapped. (The server itself, under SNAPZ_DEPLOYMENT=production, applies
+# none and will not start on a schema it does not match.)
+if [ -n "${SNAPZ_CONFIG:-}" ]; then
+  if ! (cd / && runuser -u "${SNAPZ_USER:-snapz}" -- env SNAPZ_CONFIG="$SNAPZ_CONFIG" JAVA_OPTS=-Xmx256m "$LIVE.new/bin/snapz" migrate) 2>&1 | grep -E "snapz migrate|ERROR|Exception" | tail -20 | tee /dev/stderr | grep -q "schema is at"; then
+    rm -rf "$LIVE.new"
+    say "deploy: $rev: migration failed, nothing changed (detail in $LOG on the host)"
+    trap - ERR; exit 1
+  fi
+fi
 rm -rf "$PREV"; mv "$LIVE" "$PREV"; mv "$LIVE.new" "$LIVE"
 systemctl restart "$UNIT"
 if up; then

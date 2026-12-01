@@ -16,8 +16,12 @@ What CI prints is one line (`deploy: <rev> is live`); the detail is in `/var/log
 on the server, because the logs of a public repository are public. `/opt/snapz/REVISION` is the
 commit that is running.
 
-Migrations run at startup as always. A rollback restores the previous build, not the schema: a
-push whose migration the old build cannot live with needs the nightly/pre-deploy dump.
+With `SNAPZ_CONFIG` set in `/etc/default/snapz-deploy`, migrations are applied by the new build
+(`snapz migrate`) before the swap, while the old build is still serving: one that fails stops the
+deploy with nothing changed. Run the service with `Environment=SNAPZ_DEPLOYMENT=production` and it
+applies none itself and refuses to start on a schema it does not match. Without either, migrations
+run when the server starts, as on a laptop. A rollback restores the previous build, not the schema:
+a push whose migration the old build cannot live with needs the nightly/pre-deploy dump.
 
 ## Setting it up
 
