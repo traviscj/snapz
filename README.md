@@ -127,6 +127,7 @@ and folds them, in `taken_at` order, into a `stock` records namespace.
     GET    /api/photos/{token}/history              versions (tree) + intents with results
     POST   /api/photos/{token}/intents {transform, params?}      PUT /api/photos/{token}/current {version}
     GET    /api/transforms                          PUT /api/transforms/{name} {kind, description?}
+    DELETE /api/transforms/{name}                   unregister: off every chain, unfinished intents deleted (not built-ins)
     GET|PUT /api/collections/{slug}/transforms      the collection's chain: {transforms: [{transform, params?}]}
     GET    /api/intents?transform=                  pending work      POST /api/intents/{i}/results {status?, data?, meta_patch?, error?, worker?}
     POST   /api/intents/{i}/output?worker=&data=&current=   body = the rewritten image

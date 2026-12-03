@@ -884,6 +884,32 @@ class SnapzServiceTest {
   }
 
   @Test
+  fun `unregistering a transform takes it off chains and drops what it never finished`() {
+    api("POST", "/api/collections", mapOf("name" to "work"))
+    listOf("first", "retired", "last").forEach { api("PUT", "/api/transforms/$it", mapOf("kind" to "extract")) }
+    setChain("work", "retired", "first", "last")
+    val a = upload("work", jpeg(800, 600, Color.BLUE))      // retired answers this one
+    val b = upload("work", jpeg(800, 600, Color.GREEN))     // ...skips this one
+    val c = upload("work", jpeg(800, 600, Color.RED))       // ...and never gets to this one
+    val pending = api("GET", "/api/intents?transform=retired").list("intents").associate { it["photo"] to it["token"] }
+    api("POST", "/api/intents/${pending[a["token"]]}/results", mapOf("data" to mapOf("seen" to true)))
+    api("POST", "/api/intents/${pending[b["token"]]}/results", mapOf("status" to "skipped"))
+
+    assertThat(call("DELETE", "/api/transforms/barcodes").code).isEqualTo(400)       // built-ins stay
+    assertThat(call("DELETE", "/api/transforms/never-was").code).isEqualTo(404)
+    assertThat(api("DELETE", "/api/transforms/retired")).containsEntry("chain_links_removed", 1L).containsEntry("intents_deleted", 2L)
+
+    assertThat(api("GET", "/api/transforms").list("transforms").map { it["name"] }).contains("first", "last").doesNotContain("retired")
+    assertThat(api("GET", "/api/collections/work/transforms").list("transforms").map { it["position"] to it["transform"] }).isEqualTo(listOf(0L to "first", 1L to "last"))
+    fun history(p: Map<String, Any?>) = api("GET", "/api/photos/${p["token"]}/history").list("intents").map { it["transform"] to it["state"] }
+    assertThat(history(a)).isEqualTo(listOf("retired" to "ok", "first" to "pending"))   // what it did is history
+    assertThat(history(b)).isEqualTo(listOf("first" to "pending"))
+    assertThat(history(c)).isEmpty()
+    assertThat(call("DELETE", "/api/transforms/retired").code).isEqualTo(404)
+    api("PUT", "/api/transforms/retired", mapOf("kind" to "extract"))                 // a worker that still has it puts it back
+  }
+
+  @Test
   fun `external workers consume the intents feed, and halt stops a chain`() {
     api("POST", "/api/collections", mapOf("name" to "work"))
     api("PUT", "/api/transforms/gate", mapOf("kind" to "extract", "description" to "decides whether to go on"))

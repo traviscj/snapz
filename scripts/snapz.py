@@ -202,6 +202,10 @@ class Snapz:
     def register_transform(self, name, kind, description=None):
         self.call("PUT", f"/api/transforms/{self._q(name)}", {"kind": kind, "description": description})
 
+    def unregister_transform(self, name):
+        """Retire an external transform: off every chain, its unfinished intents deleted. What it did stays."""
+        return self.call("DELETE", f"/api/transforms/{self._q(name)}")
+
     def backfill(self, collection, all=False):
         """Start the collection's chain on photos already in it (all=True: re-run on every photo)."""
         return self.call("POST", f"/api/collections/{self._q(collection)}/transforms/run", query={"all": "true" if all else None})["started"]

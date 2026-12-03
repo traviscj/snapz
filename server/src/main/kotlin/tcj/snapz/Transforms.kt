@@ -161,6 +161,36 @@ class TransformStore @Inject constructor(
     }
   }
 
+  /**
+   * Forget an external transform that no worker answers for any more. It comes off every chain (the
+   * links after it close up), the intents it never completed go, with whatever skips and failures
+   * they collected, and so does its registration. What it did stays: an intent with an ok result,
+   * and the version or derived images that came of it, is history. A worker that still has the
+   * transform puts it back by registering. Returns (chain links removed, intents deleted).
+   */
+  fun unregister(name: String): Pair<Int, Int> = db.tx { c ->
+    val builtin = c.select("SELECT builtin FROM transforms WHERE name = ? FOR UPDATE", listOf(name)) { it.getBoolean(1) }.firstOrNull()
+      ?: throw NotFoundException("no transform '$name' (see GET /api/transforms)")
+    if (builtin) throw BadRequestException("'$name' is a built-in transform")
+    var links = 0
+    c.select("SELECT DISTINCT collection_id FROM collection_transforms WHERE transform = ?", listOf(name)) { it.getLong(1) }.forEach { cid ->
+      val keep = c.select("SELECT transform, params FROM collection_transforms WHERE collection_id = ? AND transform <> ? ORDER BY position", listOf(cid, name)) { it.getString(1) to it.getString(2) }
+      links += c.exec("DELETE FROM collection_transforms WHERE collection_id = ?", listOf(cid)) - keep.size
+      keep.forEachIndexed { i, (t, params) -> c.exec("INSERT INTO collection_transforms (collection_id, position, transform, params) VALUES (?,?,?,?)", listOf(cid, i, t, params)) }
+    }
+    val dead = c.select(
+      "SELECT i.id FROM transform_intents i WHERE i.transform = ? AND NOT EXISTS (SELECT 1 FROM transform_results r WHERE r.intent_id = i.id AND r.status = 'ok')",
+      listOf(name),
+    ) { it.getLong(1) }
+    dead.chunked(500).forEach { ids ->
+      val q = ids.joinToString(",") { "?" }
+      c.exec("DELETE FROM transform_results WHERE intent_id IN ($q)", ids)
+      c.exec("DELETE FROM transform_intents WHERE id IN ($q)", ids)
+    }
+    c.exec("DELETE FROM transforms WHERE name = ?", listOf(name))
+    links to dead.size
+  }
+
   private fun requireTransform(c: Connection, name: String) {
     if (c.select("SELECT 1 FROM transforms WHERE name = ?", listOf(name)) { 1 }.isEmpty()) throw NotFoundException("no transform '$name' (see GET /api/transforms)")
   }

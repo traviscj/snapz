@@ -464,6 +464,16 @@ class TransformActions @Inject constructor(
     return Ok()
   }
 
+  /** Unregister an external transform: off every chain, its unfinished intents deleted. What it did stays. */
+  @Delete("/api/transforms/{name}")
+  @Authenticated(capabilities = [USER])
+  @ResponseContentType(JSON)
+  fun unregister(@PathParam name: String): Map<String, Any> {
+    ctx.requireOperator()
+    val (links, intents) = store.unregister(name.unescaped())
+    return mapOf("ok" to true, "chain_links_removed" to links, "intents_deleted" to intents)
+  }
+
   @Get("/api/collections/{slug}/transforms")
   @Authenticated(capabilities = [USER])
   @ResponseContentType(JSON)
