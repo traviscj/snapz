@@ -29,7 +29,8 @@ import okhttp3.Headers
 /**
  * The slice of Pocket ID's admin API an invitation needs: find or create the person's account (in
  * the group that is allowed to sign in here) and mint a one-time sign-in link, with which they get
- * in once and register a passkey. Only there when `snapz.pocket_id` is configured.
+ * in once and register a passkey. Only there when `snapz.pocket_id` is configured. Paths are those of
+ * Pocket ID v3, which moved the admin endpoints under `/api/admin/`.
  */
 @Singleton
 class PocketId @Inject constructor(private val config: SnapzConfig, private val json: Json) {
@@ -58,18 +59,18 @@ class PocketId @Inject constructor(private val config: SnapzConfig, private val 
   /** The account with this email, made now if there is none. Returns its id and whether it was created. */
   fun ensureUser(email: String, name: String?): Pair<String, Boolean> {
     val c = cfg!!
-    val found = data(ok(call("GET", "/api/users?search=${URLEncoder.encode(email, Charsets.UTF_8)}&pagination[limit]=50"), "search users"))
+    val found = data(ok(call("GET", "/api/admin/users?search=${URLEncoder.encode(email, Charsets.UTF_8)}&pagination[limit]=50"), "search users"))
       .firstOrNull { (it["email"] as? String)?.equals(email, ignoreCase = true) == true }
     val group = c.users_group?.let { g ->
-      data(ok(call("GET", "/api/user-groups?search=${URLEncoder.encode(g, Charsets.UTF_8)}&pagination[limit]=50"), "search groups"))
+      data(ok(call("GET", "/api/admin/user-groups?search=${URLEncoder.encode(g, Charsets.UTF_8)}&pagination[limit]=50"), "search groups"))
         .firstOrNull { it["name"] == g }?.get("id") as? String ?: throw IllegalStateException("identity provider has no group '$g'")
     }
     if (found != null) {
       val id = found["id"] as String
       if (group != null) {
         // Keep the groups they have; add ours.
-        val have = data("""{"data":${ok(call("GET", "/api/users/$id/groups"), "user groups")}}""").mapNotNull { it["id"] as? String }
-        if (group !in have) ok(call("PUT", "/api/users/$id/user-groups", mapOf("userGroupIds" to have + group)), "add to group")
+        val have = data("""{"data":${ok(call("GET", "/api/admin/users/$id/groups"), "user groups")}}""").mapNotNull { it["id"] as? String }
+        if (group !in have) ok(call("PUT", "/api/admin/users/$id/user-groups", mapOf("userGroupIds" to have + group)), "add to group")
       }
       return id to false
     }
@@ -77,7 +78,7 @@ class PocketId @Inject constructor(private val config: SnapzConfig, private val 
     val display = name?.takeIf { it.isNotBlank() } ?: email.substringBefore('@')
     for (n in 1..20) {
       val r = call(
-        "POST", "/api/users",
+        "POST", "/api/admin/users",
         mapOf(
           "username" to if (n == 1) base else "$base$n", "email" to email, "firstName" to display.take(50), "lastName" to "",
           "displayName" to display.take(100), "isAdmin" to false, "userGroupIds" to listOfNotNull(group),
@@ -92,8 +93,8 @@ class PocketId @Inject constructor(private val config: SnapzConfig, private val 
 
   /** A link that signs the account in once, without a passkey; good for an hour. */
   fun oneTimeLink(userId: String): String {
-    var r = call("POST", "/api/users/$userId/one-time-access-token", mapOf("ttl" to "1h"))
-    if (r.first == 400) r = call("POST", "/api/users/$userId/one-time-access-token", mapOf<String, Any>())
+    var r = call("POST", "/api/admin/users/$userId/one-time-access-token", mapOf("ttl" to "1h"))
+    if (r.first == 400) r = call("POST", "/api/admin/users/$userId/one-time-access-token", mapOf<String, Any>())
     val token = json.parseObject(ok(r, "one-time access token"))["token"] as String
     return config.snapz.oidc!!.issuer.trimEnd('/') + "/lc/" + token
   }

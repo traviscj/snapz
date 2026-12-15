@@ -75,12 +75,12 @@ object FakeIdp {
       val body = String(ex.requestBody.readAllBytes())
       fun arr(items: List<String>) = items.joinToString(",", "[", "]")
       fun account(a: Map<String, Any?>) = """{"id":"${a["id"]}","username":"${a["username"]}","email":"${a["email"]}"}"""
-      val userGroups = Regex("^/api/users/([^/]+)/(groups|user-groups)$").matchEntire(path)
-      val oneTime = Regex("^/api/users/([^/]+)/one-time-access-token$").matchEntire(path)
+      val userGroups = Regex("^/api/admin/users/([^/]+)/(groups|user-groups)$").matchEntire(path)
+      val oneTime = Regex("^/api/admin/users/([^/]+)/one-time-access-token$").matchEntire(path)
       when {
-        path == "/api/user-groups" -> reply(ex, """{"data":[{"id":"g-users","name":"snapz-users"},{"id":"g-other","name":"other"}]}""")
-        path == "/api/users" && ex.requestMethod == "GET" -> reply(ex, """{"data":${arr(accounts.map(::account))}}""")
-        path == "/api/users" -> {
+        path == "/api/admin/user-groups" -> reply(ex, """{"data":[{"id":"g-users","name":"snapz-users"},{"id":"g-other","name":"other"}]}""")
+        path == "/api/admin/users" && ex.requestMethod == "GET" -> reply(ex, """{"data":${arr(accounts.map(::account))}}""")
+        path == "/api/admin/users" -> {
           val f = { k: String -> Regex("\"$k\":\"([^\"]*)\"").find(body)?.groupValues?.get(1) }
           val a = mapOf("id" to "acct-${accounts.size + 1}", "username" to f("username"), "email" to f("email"), "displayName" to f("displayName"),
             "groups" to Regex("\"userGroupIds\":\\[([^\\]]*)\\]").find(body)!!.groupValues[1].split(',').map { it.trim('"') }.filter { it.isNotEmpty() })
