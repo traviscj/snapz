@@ -449,7 +449,7 @@ def run(argv=None):
         return handle
 
     # Cursors are per vault when one is named, so the same script can run against several.
-    scope = f"@{sz.vault}" if sz.vault else ""
+    scope = f":{sz.vault}" if sz.vault else ""  # ':' because consumer names allow only [A-Za-z0-9_.:-]
     for t in todo:
         if args.rewind and not args.dry_run:
             sz.set_cursor(t["consumer"] + scope, t["feed"], 0)

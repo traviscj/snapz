@@ -77,6 +77,11 @@ def upc_key(code):
     return code[1:] if len(code) == 13 and code.isdigit() and code[0] == "0" else code
 
 
+def is_item(code):
+    """Retail codes only (EAN-8, UPC-A, EAN-13, ITF-14): the QR code on the same can is not a second item."""
+    return code.isdigit() and len(code) in (8, 12, 13, 14)
+
+
 def _when(at):
     """Sort key for an ISO instant ("…:06Z" and "…:06.5Z" do not sort as text)."""
     try:
@@ -180,7 +185,7 @@ def scans(photo, sz):
     action = meta.get("action")
     live = photo["collection"] == PANTRY and not photo.get("deleted_at") and action in (None, "") + ACTIONS
     event = [photo["taken_at"], action or "want", _qty(meta.get("qty"))] if live else None
-    for upc in dict.fromkeys(upc_key(b) for b in photo["barcodes"]):
+    for upc in dict.fromkeys(upc_key(b) for b in photo["barcodes"] if is_item(str(b).strip())):
         pair = _apply(sz, upc, photo["token"], event, _hint(meta))
         if pair:
             yield pair
