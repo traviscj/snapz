@@ -93,10 +93,29 @@ capture HUD offers that collection's set as a sticky mode (unloading groceries =
 | *(none)* | "need this" |
 | `consume` | used qty: stock −= qty |
 | `out` | that was the last one: stock = 0 (and "need this") |
-| `purchase` | bought qty: stock += qty |
+| `purchase` | bought qty: stock += qty, and it is no longer needed |
 | `count` | counted the shelf: stock = qty |
 
-and folds them, in `taken_at` order, into a `stock` records namespace.
+and folds them, in `taken_at` order, into a `stock` records namespace; the grocery list
+(`order_items`) is derived from that.
+
+### record actions
+
+Derived records can carry verbs too, by convention over two record namespaces (no server support
+needed, and the server gives the names no meaning either):
+
+- `action_sets/<ns>` = `{"actions": [{"name", "label"?, "qty"?}], "title"?, "icon"?}` declares the
+  verbs for records in `<ns>` (`Snapz.set_record_actions`). Clients draw them as buttons on each
+  record; a namespace with a `title` is shown as a list of its own.
+- `action_log/<ms>-<rand>` = `{"ns", "k", "action", "qty"?, "at"}` is one tap (`Snapz.act`,
+  `snapz.py act NS KEY ACTION [QTY]`). The namespace's owner consumes it from the `records` feed
+  and re-derives the record. Deleting the entry is the undo.
+
+`pantry_orders.py` declares `order_items` (`bought` qty, `drop`) and `stock` (the pantry verbs),
+so the list is worked from the phone: GOT IT takes an item off it and adds to stock at the time
+of the tap, with no photo. Records are keyed by the code's UPC-A form (a 13-digit EAN with a
+leading 0 is filed under the 12 digits after it); a client can treat any record keyed by a decoded
+code as information about that code.
 
 ## auth
 
@@ -178,9 +197,11 @@ def order_items(photo, sz):
 run()   # --once | --follow | --rewind | --dry-run
 ```
 
-`scripts/pantry_orders.py` is the worked example: barcoded photos in `pantry` → `order_items/<upc>`
-with name/brand/size from Open Food Facts (cached in `products/`). It is a pure function of the
-live scans, so replays are no-ops and deleting/moving a scan retracts it. Known gap: editing a
+`scripts/pantry_orders.py` is the worked example: barcoded photos in `pantry` (and taps from
+`action_log`) → `stock/<upc>` → `order_items/<upc>`, with name/brand/size from Open Food Facts
+(cached in `products/`). It is a pure function of the live scans and log entries, so replays are
+no-ops and deleting/moving a scan (or deleting a tap) retracts it. A one-shot run passes again
+until nothing is left, since one transform feeds the next. Known gap: editing a
 photo's `meta` to *remove* a barcode doesn't retract the old UPC.
 
     export SNAPZ_URL=http://localhost:8788 SNAPZ_TOKEN=… [SNAPZ_VAULT=work]   # or ~/.config/snapz/env (chmod 600)
@@ -348,6 +369,15 @@ Needs full Xcode and a signing team. Your team id, bundle id prefix and default 
   this session locks. The saved still is scanned again with Vision; both sets go into
   `meta.barcodes` with boxes. UPC-A is reported as 13-digit EAN-13.
 - Inbox triage, a records browser, and detection boxes on the photo detail.
+- The grid is cut into sections (by day, session = shots less than 10 min apart, code, or verb;
+  the choice is remembered); in select mode a section header takes the whole section. Tiles show
+  what a code is once a record names it, and the verb the photo is filed under.
+- Photo detail: the collection's verbs as a bar (tap to file under one, again to clear, stepper for
+  the quantity), and per code how it was read plus every record keyed by it, with that record's
+  verbs. Lists declared through record actions (groceries) are on the main screen: the first verb
+  is a button on each row, the others a swipe or a tap away, and a sent tap can be undone until
+  its owner has acted on it. `SnapzGroceryUITests` drives all of this against a throwaway server
+  with `pantry_orders.py --follow` running (`TEST_RUNNER_SNAPZ_LIST_UPC=<an item on the list>`).
 - Verified: builds for simulator and device; `SnapzUITests` drives collections → grid → detail →
   select → camera sheet in the simulator against a dev server:
 

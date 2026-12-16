@@ -53,6 +53,7 @@ CLI:
     snapz.py tail FEED [--follow] [-f key=value ...]      print entries as JSON lines
     snapz.py upload COLLECTION FILE...   [--note N] [--barcode UPC]
     snapz.py records [NS [PREFIX]]
+    snapz.py act NS KEY ACTION [QTY]     apply a record action (see set_record_actions / act)
 """
 import argparse
 import json
@@ -197,6 +198,30 @@ class Snapz:
 
     def records(self, ns, prefix=None, limit=5000):
         return self.call("GET", f"/api/records/{self._q(ns)}", query={"prefix": prefix, "limit": limit})["records"]
+
+    # ---- record actions: verbs for derived records, by convention over two namespaces
+    def set_record_actions(self, ns, actions, title=None, icon=None):
+        """Declare the verbs a record in `ns` can be given: `action_sets/<ns>` = {"actions": [{"name",
+        "label"?, "qty"?: bool}, ...], "title"?, "icon"?}. Clients show them as buttons on each record
+        (and list a namespace that has a set as a list of its own, under `title`). Call it from
+        whatever gives the names meaning, i.e. the consumer of `action_log`."""
+        decl = {"actions": actions}
+        if title:
+            decl["title"] = title
+        if icon:
+            decl["icon"] = icon
+        return self.put_record("action_sets", ns, decl)
+
+    def act(self, ns, k, action, qty=None, at=None):
+        """Apply a verb to a record: appends `action_log/<ms>-<rand>` = {"ns", "k", "action", "qty"?, "at"}.
+        Nothing happens until the namespace's owner consumes it (@transform("records", ..., ns="action_log"));
+        deleting the entry is the undo. Returns the entry's key."""
+        key = f"{int(time.time() * 1000):013d}-{os.urandom(4).hex()}"
+        v = {"ns": ns, "k": k, "action": action, "at": at or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        if qty is not None:
+            v["qty"] = qty
+        self.put_record("action_log", key, v)
+        return key
 
     # ---- transforms
     def register_transform(self, name, kind, description=None):
@@ -456,7 +481,12 @@ def run(argv=None):
             time.sleep(min(60, max(args.poll, 15)))
             continue
         if not args.follow and not retry:
-            log(f"caught up ({total} entries)")
+            # A transform may feed another (records are a feed too): pass again until one finds nothing, giving the
+            # publisher a moment to put what was just written on the feed.
+            if total and not args.dry_run:
+                time.sleep(1.0)
+                continue
+            log("caught up")
             return
         time.sleep(args.poll)
 
@@ -475,6 +505,7 @@ def _main():
     p = sub.add_parser("upload"); p.add_argument("collection"); p.add_argument("files", nargs="+")
     p.add_argument("--note"); p.add_argument("--barcode", action="append", default=[])
     p = sub.add_parser("records"); p.add_argument("ns", nargs="?"); p.add_argument("prefix", nargs="?")
+    p = sub.add_parser("act"); p.add_argument("ns"); p.add_argument("k"); p.add_argument("action"); p.add_argument("qty", nargs="?", type=int)
     a = ap.parse_args()
     sz = Snapz(vault=a.vault)
     if a.cmd == "vaults":
@@ -524,6 +555,8 @@ def _main():
         else:
             for r in sz.records(a.ns, a.prefix):
                 print(r["k"], json.dumps(r["v"]), sep="\t")
+    elif a.cmd == "act":
+        print(sz.act(a.ns, a.k, a.action, a.qty))
 
 
 if __name__ == "__main__":
