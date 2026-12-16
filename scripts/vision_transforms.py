@@ -387,7 +387,7 @@ NUTRIENTS = ("kcal", "fat_g", "sat_fat_g", "carbs_g", "sugars_g", "fiber_g", "pr
 
 def nutrition_in(image):
     a = ask(image, NUTRITION_PROMPT, max_tokens=1500)
-    facts = {k: v for k in NUTRIENTS if (v := _num(a.get(k))) is not None and 0 <= v < 100000}
+    facts = {k: v for k in NUTRIENTS if (v := _amount(a.get(k))) is not None and 0 <= v < 100000}  # _num is for 0..1 confidences
     text = a.get("ingredients")
     text = re.sub(r"\s+", " ", text).strip()[:4000] if isinstance(text, str) and text.strip() else None
     allergens = [s for s in (_s(x, 40) for x in (a.get("allergens") if isinstance(a.get("allergens"), list) else [])) if s][:12]
