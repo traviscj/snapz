@@ -258,7 +258,7 @@ struct PhotoGridView: View {
         .refreshable { await load(reset: true) }
         .task { if !loaded { await load(reset: true) }; await app.refreshRecords() }
         .sheet(item: $open) { p in
-            PhotoDetailView(photo: p) { Task { await load(reset: true) } }
+            PhotoDetailView(photo: p, siblings: groups.flatMap(\.photos)) { Task { await load(reset: true) } }
         }
         .safeAreaInset(edge: .bottom) {
             // Shoot straight into this collection (it becomes the camera's target, as "Shoot here" does).
@@ -414,11 +414,37 @@ struct DetectionBoxes: View {
 
 struct PhotoDetailView: View {
     @State private var photo: Photo
+    /// The photos around this one, in the order the grid shows them: what previous/next step through.
+    @State private var siblings: [Photo]
     var onChange: () -> Void
 
-    init(photo: Photo, onChange: @escaping () -> Void) {
+    init(photo: Photo, siblings: [Photo] = [], onChange: @escaping () -> Void) {
         _photo = State(initialValue: photo)
+        // A grid grouped by code shows a photo once per code; step through each photo once.
+        var seen = Set<String>()
+        _siblings = State(initialValue: siblings.filter { seen.insert($0.token).inserted })
         self.onChange = onChange
+    }
+
+    private var position: Int? { siblings.firstIndex { $0.token == photo.token } }
+
+    /// Step to the neighbour [by] places along. Edits already saved travel with the list; an
+    /// unsaved note is saved on the way out.
+    private func step(_ by: Int) {
+        guard let i = position, siblings.indices.contains(i + by) else { return }
+        if note != (photo.note ?? ""), let api = app.api {
+            let token = photo.token, text = note
+            Task {
+                do {
+                    let saved = try await api.updatePhoto(token, note: text)
+                    if let j = siblings.firstIndex(where: { $0.token == token }) { siblings[j] = saved }
+                    onChange()
+                } catch { app.error = error.localizedDescription }
+            }
+        }
+        shown = nil; derived = []; currentVersion = nil; zoom = 1
+        photo = siblings[i + by]
+        note = photo.note ?? ""; qty = photo.meta?.qty ?? 1
     }
 
     @EnvironmentObject private var app: AppState
@@ -456,6 +482,11 @@ struct PhotoDetailView: View {
                             .onTapGesture { if shown != nil { shown = nil } }
                             .scaleEffect(zoom)
                             .gesture(MagnifyGesture().onChanged { zoom = max(1, min(6, $0.magnification)) }.onEnded { _ in withAnimation { zoom = 1 } })
+                            // A sideways flick on the picture: next / previous. Mostly-vertical drags stay the page's scroll.
+                            .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { g in
+                                guard zoom == 1, abs(g.translation.width) > 60, abs(g.translation.width) > 2 * abs(g.translation.height) else { return }
+                                step(g.translation.width < 0 ? 1 : -1)
+                            })
                             .zIndex(1)
                     }
                     if !actionSet.isEmpty { verbBar.padding(.horizontal, 10) }
@@ -487,6 +518,18 @@ struct PhotoDetailView: View {
             .navigationTitle(photo.collection).inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                if let i = position, siblings.count > 1 {
+                    ToolbarItemGroup(placement: .principal) {
+                        HStack(spacing: 6) {
+                            Button { step(-1) } label: { Image(systemName: "chevron.left") }
+                                .disabled(i == 0).accessibilityIdentifier("detail-prev")
+                            Text("\(i + 1)/\(siblings.count)").font(.caption.monospaced()).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("detail-position")
+                            Button { step(1) } label: { Image(systemName: "chevron.right") }
+                                .disabled(i == siblings.count - 1).accessibilityIdentifier("detail-next")
+                        }
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
                         Menu("Move to…") {
@@ -513,7 +556,7 @@ struct PhotoDetailView: View {
         }
         .onAppear { note = photo.note ?? ""; qty = photo.meta?.qty ?? 1 }
         .task { await app.refreshRecords() }
-        .task {
+        .task(id: photo.token) {
             guard let h = try? await app.api?.history(photo.token) else { return }
             currentVersion = h.currentVersion
             // What was made from the photo as it is now comes first.
@@ -553,7 +596,10 @@ struct PhotoDetailView: View {
         busy = true
         Task {
             do {
-                photo = try await api.updatePhoto(photo.token, action: a?.name ?? "", qty: a?.takesQty == true ? n : nil)
+                let token = photo.token
+                let saved = try await api.updatePhoto(token, action: a?.name ?? "", qty: a?.takesQty == true ? n : nil)
+                if let j = siblings.firstIndex(where: { $0.token == token }) { siblings[j] = saved }
+                if photo.token == token { photo = saved }
                 busy = false
                 onChange()
                 // Whoever owns the verbs re-derives its records from this; show that when it lands.

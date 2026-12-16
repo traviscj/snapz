@@ -57,6 +57,19 @@ final class SnapzUITests: XCTestCase {
         sleep(2)
         shot("3-detail")
         XCTAssertTrue(app.textFields.firstMatch.exists || app.textViews.firstMatch.exists, "note field missing")
+        // previous / next through the grid's photos, without closing the sheet
+        let next = app.buttons["detail-next"], position = app.staticTexts["detail-position"]
+        if next.waitForExistence(timeout: 2), next.isEnabled {
+            let before = position.label
+            next.tap()
+            sleep(1)
+            XCTAssertNotEqual(position.label, before, "next did not move to another photo")
+            shot("3b-detail-next")
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.4)), to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.4))
+            from.press(forDuration: 0.05, thenDragTo: to)
+            sleep(1)
+            XCTAssertEqual(position.label, before, "a swipe on the picture did not go back")
+        }
         app.buttons["Close"].tap()
 
         // select mode

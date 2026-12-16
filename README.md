@@ -396,7 +396,8 @@ Needs full Xcode and a signing team. Your team id, bundle id prefix and default 
   what a code is once a record names it, and the verb the photo is filed under.
 - Photo detail: the collection's verbs as a bar (tap to file under one, again to clear, stepper for
   the quantity), and per code how it was read plus every record keyed by it, with that record's
-  verbs. Derived images (crops, renderings a transform attached) are a strip under the photo,
+  verbs. The arrows in the title bar (or a sideways flick on the picture) step to the previous or
+  next photo in the grid's order. Derived images (crops, renderings a transform attached) are a strip under the photo,
   outlined on it where they came from; tapping one puts it in the photo's place with its data.
   Transform output is laid out as tables: an object as a key/value grid, a list of objects as rows
   and columns (receipt items, keys, read text), nested values under dotted names. A list with many
