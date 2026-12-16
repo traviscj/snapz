@@ -19,6 +19,17 @@ struct SnapzApp: App {
                 Text(app.error ?? "")
             }
             .onOpenURL { app.consider(link: $0) }
+            .task {
+                LockedShots.watch(app.queue)
+                #if DEBUG
+                // What a control / shortcut and a locked-camera session do, for the UI tests.
+                let env = ProcessInfo.processInfo.environment
+                if let dir = env["SNAPZ_DEBUG_ADOPT"] { print("adopted cleanly:", app.queue.adopt(from: URL(fileURLWithPath: dir))) }
+                if let slug = env["SNAPZ_DEBUG_ASK"] {
+                    CaptureRequest.shared.ask(CaptureContext(server: app.activeKey, vault: nil, collection: slug))
+                }
+                #endif
+            }
             .alert(
                 "Point Snapz at \(app.offeredServer?.absoluteString ?? "")?",
                 isPresented: Binding(get: { app.offeredServer != nil }, set: { if !$0 { app.offeredServer = nil } }),
@@ -105,6 +116,7 @@ struct LoginView: View {
 struct MainView: View {
     @EnvironmentObject private var app: AppState
     @EnvironmentObject private var queue: UploadQueue
+    @ObservedObject private var capture = CaptureRequest.shared
     @State private var showCamera = false
     @State private var showQueue = false
     @State private var showSettings = false
@@ -142,6 +154,19 @@ struct MainView: View {
         .sheet(isPresented: $showQueue) { QueueView() }
         .sheet(isPresented: $showSettings) { SettingsView() }
         .task { await app.refreshVaults(); await app.refreshCollections(); await app.refreshRecords() }
+        .onChange(of: capture.pending, initial: true) { _, ask in if ask != nil { Task { await openCamera() } } }
+    }
+
+    /// The camera was asked for from outside (control, Action button, Shortcuts).
+    private func openCamera() async {
+        guard let ask = capture.take() else { return }
+        // Aim first: a shot must not land in whatever collection was selected before.
+        if let target = ask.target, await !app.aim(at: target) { return }
+        guard !capture.cameraUp else { return }
+        showQueue = false
+        showSettings = false
+        await CaptureRequest.clearSheets()
+        showCamera = true
     }
 }
 

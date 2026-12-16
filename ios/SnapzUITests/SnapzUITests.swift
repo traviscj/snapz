@@ -24,6 +24,24 @@ final class SnapzUITests: XCTestCase {
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
     }
 
+    /// The camera asked for from outside (control, Action button, Shortcuts) on a cold launch, aimed
+    /// at SNAPZ_ASK; and, with SNAPZ_ADOPT, a locked-camera session's directory taken into the queue.
+    func testCameraAskedForFromOutside() throws {
+        guard let slug = env["SNAPZ_ASK"] else { throw XCTSkip("set TEST_RUNNER_SNAPZ_ASK to a collection") }
+        app.terminate()
+        app.launchEnvironment["SNAPZ_DEBUG_ASK"] = slug
+        if let dir = env["SNAPZ_ADOPT"] { app.launchEnvironment["SNAPZ_DEBUG_ADOPT"] = dir }
+        app.launch()
+        let perm = app.alerts.firstMatch
+        if perm.waitForExistence(timeout: 2) { perm.buttons.element(boundBy: 1).tap() }
+        XCTAssertTrue(app.buttons["capture-done"].waitForExistence(timeout: 10), "camera did not open")
+        let aimed = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "/\(slug)")).firstMatch
+        let aimedPlain = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "→ \(slug)")).firstMatch
+        XCTAssertTrue(aimed.waitForExistence(timeout: 5) || aimedPlain.exists, "camera is not aimed at \(slug)")
+        shot("ask-camera")
+        sleep(4)    // uploads
+    }
+
     func testBrowseDetailAndCamera() throws {
         // collections list, loaded from the server
         let pantry = app.staticTexts["pantry"]

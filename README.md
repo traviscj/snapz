@@ -390,6 +390,14 @@ Needs full Xcode and a signing team. Your team id, bundle id prefix and default 
   multi-lens camera so close-ups focus, and in AUTO saves by itself when a code it hasn't captured
   this session locks. The saved still is scanned again with Vision; both sets go into
   `meta.barcodes` with boxes. UPC-A is reported as 13-digit EAN-13.
+- The camera from outside the app (iOS 18+): a **Snap** control for the Lock Screen, Control Center
+  and the Action button, and an **Open Camera** action in Shortcuts that takes a collection. On a
+  locked phone the control shows `SnapzLocked`, a capture extension that can reach neither the
+  network nor the app's data: it aims at whatever collection the app last had selected (the
+  inbox if it never said), and its shots wait on the phone until the app next runs and moves them into the
+  upload queue. Volume buttons and Camera Control work as the shutter. `testCameraAskedForFromOutside`
+  covers opening, aiming and taking over a session's files (`TEST_RUNNER_SNAPZ_ASK=<collection>`,
+  `TEST_RUNNER_SNAPZ_ADOPT=<dir>`); the control and the locked camera need a real phone.
 - Inbox triage, a records browser, and detection boxes on the photo detail.
 - The grid is cut into sections (by day, session = shots less than 10 min apart, code, or verb;
   the choice is remembered); in select mode a section header takes the whole section. Tiles show

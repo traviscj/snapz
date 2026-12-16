@@ -31,7 +31,7 @@ final class AppState: ObservableObject {
     /// The vault being browsed and shot into; nil until the server has been asked (= its default).
     @Published private(set) var vault: String? { didSet { UserDefaults.standard.set(vault, forKey: "vault"); Shared.defaults.set(vault, forKey: "vault"); if token != nil { remember() } } }
     /// Where the camera shoots into; remembered across launches.
-    @Published var captureCollection: String? { didSet { UserDefaults.standard.set(captureCollection, forKey: "captureCollection") } }
+    @Published var captureCollection: String? { didSet { UserDefaults.standard.set(captureCollection, forKey: "captureCollection"); publishAim() } }
     @Published var error: String?
     /// The "snap first, file later" collection (server-configured; learned from /api/inbox).
     @Published var inboxSlug = "inbox" { didSet { Shared.defaults.set(inboxSlug, forKey: "inboxSlug") } }
@@ -171,6 +171,37 @@ final class AppState: ObservableObject {
         queue.onUploaded = { [weak self] in Task { await self?.refreshCollections() } }
         queue.onUnauthorized = { [weak self] in self?.error = "The server rejected this device's token. Sign in again; queued photos are kept." }
         queue.kick()
+        publishAim()
+    }
+
+    private var aimTask: Task<Void, Never>?
+
+    /// Tell the locked-camera extension where shots go. Switching vaults changes several things in
+    /// a row; only the last state is sent.
+    private func publishAim() {
+        guard #available(iOS 18.0, *) else { return }
+        let aim = token == nil ? nil : CaptureContext(server: activeKey, vault: vault, collection: captureCollection ?? inboxSlug)
+        aimTask?.cancel()
+        aimTask = Task {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            if !Task.isCancelled { try? await SnapCaptureIntent.updateAppContext(aim) }
+        }
+    }
+
+    /// Point the camera at a collection named by a shortcut. False (and an error) if it belongs to
+    /// a server that is not the active one, or the vault could not be selected.
+    func aim(at target: CaptureContext) async -> Bool {
+        if let server = target.server, server != activeKey {
+            error = "That shortcut is for \(server). Switch to it first."
+            return false
+        }
+        if let v = target.vault, v != vault { await selectVault(v) }
+        guard collections.isEmpty || collections.contains(where: { $0.slug == target.collection }) else {
+            error = "There is no collection “\(target.collection)” in \(vault ?? "this vault")."
+            return false
+        }
+        captureCollection = target.collection
+        return true
     }
 
     private func adopt(token: String, principal: String) {
@@ -289,6 +320,7 @@ final class AppState: ObservableObject {
         vaults = []
         vault = nil
         queue.api = nil
+        publishAim()
     }
 
     func refreshCollections() async {
@@ -296,6 +328,7 @@ final class AppState: ObservableObject {
         guard let api else { return }
         do {
             collections = try await api.collections()
+            CollectionEntity.saved = collections.map { CollectionEntity(server: activeKey, vault: vault, slug: $0.slug, icon: $0.icon) }
             if captureCollection == nil || !collections.contains(where: { $0.slug == captureCollection }) {
                 captureCollection = collections.first?.slug
             }

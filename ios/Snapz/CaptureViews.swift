@@ -88,13 +88,14 @@ struct CaptureView: View {
         .sheet(isPresented: $showReview) {
             CaptureReview(shots: $session) { dismiss() }
         }
+        .hardwareShutter(enabled: camera.status == .running && !showReview && app.captureCollection != nil) { shoot(auto: false) }
         .sensoryFeedback(.impact(weight: .light), trigger: shots)
         .sensoryFeedback(.selection, trigger: locked.map(\.value))
         .task { await camera.start() }
         .task { await app.refreshRecords() }
-        .onAppear { actionName = UserDefaults.standard.string(forKey: actionKey) ?? "" }
+        .onAppear { CaptureRequest.shared.cameraUp = true; actionName = UserDefaults.standard.string(forKey: actionKey) ?? "" }
         .onChange(of: app.captureCollection) { _, _ in actionName = UserDefaults.standard.string(forKey: actionKey) ?? ""; qty = 1 }
-        .onDisappear { camera.stop(); autoFire?.cancel() }
+        .onDisappear { CaptureRequest.shared.cameraUp = false; camera.stop(); autoFire?.cancel() }
         .onChange(of: fresh.map(\.value)) { _, values in scheduleAutoFire(values) }
         .onChange(of: auto) { _, on in if on { scheduleAutoFire(fresh.map(\.value)) } else { autoFire?.cancel() } }
         .onChange(of: picked) { _, items in

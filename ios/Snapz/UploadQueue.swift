@@ -92,6 +92,28 @@ final class UploadQueue: ObservableObject {
         kick()
     }
 
+    /// Take over the shots in [source] (a locked-camera session, same image + sidecar format).
+    /// True when nothing is left behind there, so the caller may delete it.
+    func adopt(from source: URL) -> Bool {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(at: source, includingPropertiesForKeys: [.creationDateKey]) else { return false }
+        var clean = true
+        for image in files where image.pathExtension == "jpg" {
+            let id = image.deletingPathExtension().lastPathComponent
+            // Cut off between the two writes: the photo still counts, and the inbox is where to look for it.
+            let item = (try? decoder.decode(PendingUpload.self, from: Data(contentsOf: PendingUpload.metaURL(id, in: source))))
+                ?? PendingUpload(id: id, collection: "inbox", vault: nil, takenAt: (try? image.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? Date(), note: nil, barcodes: [])
+            do {
+                // Copied, not moved: if this is interrupted the session still has everything, and
+                // the id keeps a second pass from making a second photo.
+                try Data(contentsOf: image).write(to: imageURL(id), options: .atomic)
+                try encoder.encode(item).write(to: metaURL(id), options: .atomic)
+            } catch { clean = false }
+        }
+        rescan()
+        return clean
+    }
+
     private func persist(_ item: PendingUpload) {
         try? encoder.encode(item).write(to: metaURL(item.id), options: .atomic)
     }

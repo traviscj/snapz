@@ -1,4 +1,5 @@
 import AVFoundation
+import AVKit
 import ImageIO
 import SwiftUI
 
@@ -84,6 +85,19 @@ extension View {
         self.fullScreenCover(isPresented: isPresented, content: content)
         #else
         self.sheet(isPresented: isPresented, content: content)
+        #endif
+    }
+
+    /// Volume buttons and Camera Control as the shutter, while the camera is running.
+    @ViewBuilder func hardwareShutter(enabled: Bool, _ shoot: @escaping () -> Void) -> some View {
+        #if os(iOS)
+        if #available(iOS 18.0, *) {
+            self.onCameraCaptureEvent(isEnabled: enabled) { if $0.phase == .ended { shoot() } }
+        } else {
+            self
+        }
+        #else
+        self
         #endif
     }
 
