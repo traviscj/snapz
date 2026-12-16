@@ -412,6 +412,60 @@ struct DetectionBoxes: View {
     }
 }
 
+/// What a drag on the detail picture is doing, drawn over it while the finger is down: a red grid
+/// over the area a swipe can start in, the finger's path, the start-to-now vector, and in large
+/// type what letting go will do.
+struct SwipeTrace: View {
+    let points: [CGPoint]
+    /// +1 next, -1 previous, 0 nothing yet.
+    let by: Int
+    /// Whether there is a photo in that direction.
+    let possible: Bool
+
+    /// Far enough (60 pt) and sideways enough (twice as wide as tall) to count.
+    static func verdict(_ t: CGSize) -> Int {
+        guard abs(t.width) > 60, abs(t.width) > 2 * abs(t.height) else { return 0 }
+        return t.width < 0 ? 1 : -1
+    }
+
+    var body: some View {
+        let first = points.first ?? .zero, last = points.last ?? .zero
+        let dx = last.x - first.x, dy = last.y - first.y
+        let armed = by != 0 && possible
+        let ink: Color = by == 0 ? .yellow : (possible ? .green : .gray)
+        ZStack {
+            Canvas { ctx, size in
+                var grid = Path()
+                stride(from: CGFloat(0), through: size.width, by: 40).forEach { x in grid.move(to: CGPoint(x: x, y: 0)); grid.addLine(to: CGPoint(x: x, y: size.height)) }
+                stride(from: CGFloat(0), through: size.height, by: 40).forEach { y in grid.move(to: CGPoint(x: 0, y: y)); grid.addLine(to: CGPoint(x: size.width, y: y)) }
+                ctx.stroke(grid, with: .color(.red.opacity(0.45)), lineWidth: 0.5)
+                ctx.stroke(Path(CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)), with: .color(.red), lineWidth: 2)
+                var path = Path(); path.addLines(points)
+                ctx.stroke(path, with: .color(.white.opacity(0.9)), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                // start to now, with an arrowhead
+                var vector = Path(); vector.move(to: first); vector.addLine(to: last)
+                let angle = atan2(dy, dx)
+                for turn in [CGFloat.pi * 5 / 6, -CGFloat.pi * 5 / 6] {
+                    vector.move(to: last)
+                    vector.addLine(to: CGPoint(x: last.x + 16 * cos(angle + turn), y: last.y + 16 * sin(angle + turn)))
+                }
+                ctx.stroke(vector, with: .color(ink), style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                ctx.fill(Path(ellipseIn: CGRect(x: first.x - 6, y: first.y - 6, width: 12, height: 12)), with: .color(.red))
+            }
+            VStack(spacing: 2) {
+                Text(by == 0 ? "…" : !possible ? "END" : by > 0 ? "NEXT ›" : "‹ PREV")
+                    .font(.system(size: 64, weight: .black, design: .monospaced))
+                    .foregroundStyle(ink)
+                Text(String(format: "dx %+.0f  dy %+.0f  need |dx|>60, >2|dy|", dx, dy))
+                    .font(.caption.monospaced().weight(.semibold)).foregroundStyle(.white)
+            }
+            .padding(8).background(.black.opacity(armed ? 0.65 : 0.45), in: RoundedRectangle(cornerRadius: 6))
+            .accessibilityElement(children: .combine).accessibilityIdentifier("swipe-trace")
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 struct PhotoDetailView: View {
     @State private var photo: Photo
     /// The photos around this one, in the order the grid shows them: what previous/next step through.
@@ -457,6 +511,8 @@ struct PhotoDetailView: View {
     @State private var busy = false
     @State private var derived: [DerivedImage] = []
     @State private var currentVersion: String?
+    /// Where the finger has been during a drag on the picture; empty when no drag is under way.
+    @GestureState private var trail: [CGPoint] = []
     /// A derived image standing in for the photo; nil = the photo itself.
     @State private var shown: DerivedImage?
 
@@ -482,11 +538,24 @@ struct PhotoDetailView: View {
                             .onTapGesture { if shown != nil { shown = nil } }
                             .scaleEffect(zoom)
                             .gesture(MagnifyGesture().onChanged { zoom = max(1, min(6, $0.magnification)) }.onEnded { _ in withAnimation { zoom = 1 } })
-                            // A sideways flick on the picture: next / previous. Mostly-vertical drags stay the page's scroll.
-                            .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { g in
-                                guard zoom == 1, abs(g.translation.width) > 60, abs(g.translation.width) > 2 * abs(g.translation.height) else { return }
-                                step(g.translation.width < 0 ? 1 : -1)
-                            })
+                            // A sideways flick on the picture: next / previous. Mostly-vertical drags stay the
+                            // page's scroll. While the finger is down the picture shows what the drag will do.
+                            .overlay {
+                                if let first = trail.first, let last = trail.last, zoom == 1 {
+                                    let by = SwipeTrace.verdict(CGSize(width: last.x - first.x, height: last.y - first.y))
+                                    SwipeTrace(points: trail, by: by, possible: position.map { siblings.indices.contains($0 + by) } ?? false)
+                                }
+                            }
+                            .simultaneousGesture(DragGesture(minimumDistance: 8)
+                                .updating($trail) { g, t, _ in
+                                    if t.isEmpty { t.append(g.startLocation) }
+                                    t.append(g.location)
+                                }
+                                .onEnded { g in
+                                    guard zoom == 1 else { return }
+                                    let by = SwipeTrace.verdict(g.translation)
+                                    if by != 0 { step(by) }
+                                })
                             .zIndex(1)
                     }
                     if !actionSet.isEmpty { verbBar.padding(.horizontal, 10) }

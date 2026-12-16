@@ -66,7 +66,7 @@ final class SnapzUITests: XCTestCase {
             XCTAssertNotEqual(position.label, before, "next did not move to another photo")
             shot("3b-detail-next")
             let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.4)), to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.4))
-            from.press(forDuration: 0.05, thenDragTo: to)
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 2.5)   // held: the trace is on screen
             sleep(1)
             XCTAssertEqual(position.label, before, "a swipe on the picture did not go back")
         }
