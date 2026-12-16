@@ -193,7 +193,7 @@ final class SnapzGroceryUITests: XCTestCase {
             shot("g6a-derived-shown")
             thumb.tap()                                // back to the photo
             app.swipeUp()
-            XCTAssertTrue(element("data-table").waitForExistence(timeout: 5), "meta lists are not shown as tables")
+            XCTAssertTrue(element("data-table").waitForExistence(timeout: 5) || element("data-table-transposed").exists, "meta lists are not shown as tables")
             sleep(1)
             shot("g6b-tables")
             app.swipeDown()

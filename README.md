@@ -399,7 +399,9 @@ Needs full Xcode and a signing team. Your team id, bundle id prefix and default 
   verbs. Derived images (crops, renderings a transform attached) are a strip under the photo,
   outlined on it where they came from; tapping one puts it in the photo's place with its data.
   Transform output is laid out as tables: an object as a key/value grid, a list of objects as rows
-  and columns (receipt items, keys, read text), nested values under dotted names. Lists declared through record actions (groceries) are on the main screen: the first verb
+  and columns (receipt items, keys, read text), nested values under dotted names. A list with many
+  more fields than entries (over four fields, at least twice as many as entries) is turned on its
+  side, a line per field. Lists declared through record actions (groceries) are on the main screen: the first verb
   is a button on each row, the others a swipe or a tap away, and a sent tap can be undone until
   its owner has acted on it. `SnapzGroceryUITests` drives all of this against a throwaway server
   with `pantry_orders.py --follow` running (`TEST_RUNNER_SNAPZ_LIST_UPC=<an item on the list>`).

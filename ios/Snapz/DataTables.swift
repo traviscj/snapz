@@ -122,35 +122,69 @@ struct KVGrid: View {
 }
 
 /// A list of objects as rows and columns; scrolls sideways when it is wider than the screen.
+/// When there are many more fields than records it is turned on its side: a line per field, a
+/// column per record, so a couple of wide records read down the screen instead of off its edge.
 struct RowsTable: View {
     let table: DataLayout.Table
 
+    /// Too wide to fit as columns, and at least twice as many fields as records.
+    static func transposes(columns: Int, rows: Int) -> Bool { columns > 4 && columns >= 2 * rows }
+
+    private var transposed: Bool { Self.transposes(columns: table.columns.count, rows: table.rows.count) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("\(table.title) · \(table.rows.count)").font(.caption2.monospaced().weight(.semibold)).foregroundStyle(.secondary)
+            Text("\(table.title) · \(table.rows.count)\(transposed ? " · by field" : "")").font(.caption2.monospaced().weight(.semibold)).foregroundStyle(.secondary)
             ScrollView(.horizontal, showsIndicators: false) {
-                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 1) {
-                    GridRow {
-                        ForEach(Array(table.columns.enumerated()), id: \.offset) { i, c in
-                            Text(c).foregroundStyle(.secondary).gridColumnAlignment(table.numeric.contains(i) ? .trailing : .leading)
-                        }
-                    }
-                    Divider().gridCellUnsizedAxes(.horizontal)
-                    ForEach(Array(table.rows.enumerated()), id: \.offset) { n, row in
-                        GridRow {
-                            ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                                Text(cell.isEmpty ? "·" : cell).foregroundStyle(cell.isEmpty ? .tertiary : .primary).lineLimit(1).textSelection(.enabled)
-                                    .frame(maxWidth: 260, alignment: .leading).fixedSize(horizontal: true, vertical: false)
-                            }
-                        }
-                        .background(n % 2 == 1 ? Color.secondary.opacity(0.07) : Color.clear)
-                    }
-                }
-                .font(.caption.monospaced())
+                Group { if transposed { sideways } else { upright } }
+                    .font(.caption.monospaced())
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("data-table")
+        .accessibilityIdentifier(transposed ? "data-table-transposed" : "data-table")
+    }
+
+    private func cell(_ text: String, width: CGFloat = 260) -> some View {
+        Text(text.isEmpty ? "·" : text).foregroundStyle(text.isEmpty ? .tertiary : .primary).lineLimit(1).textSelection(.enabled)
+            .frame(maxWidth: width, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var upright: some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 1) {
+            GridRow {
+                ForEach(Array(table.columns.enumerated()), id: \.offset) { i, c in
+                    Text(c).foregroundStyle(.secondary).gridColumnAlignment(table.numeric.contains(i) ? .trailing : .leading)
+                }
+            }
+            Divider().gridCellUnsizedAxes(.horizontal)
+            ForEach(Array(table.rows.enumerated()), id: \.offset) { n, row in
+                GridRow {
+                    ForEach(Array(row.enumerated()), id: \.offset) { _, c in cell(c) }
+                }
+                .background(n % 2 == 1 ? Color.secondary.opacity(0.07) : Color.clear)
+            }
+        }
+    }
+
+    private var sideways: some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 1) {
+            if table.rows.count > 1 {
+                GridRow {
+                    Text("")
+                    ForEach(table.rows.indices, id: \.self) { Text("\($0 + 1)").foregroundStyle(.secondary) }
+                }
+                Divider().gridCellUnsizedAxes(.horizontal)
+            }
+            ForEach(Array(table.columns.enumerated()), id: \.offset) { i, name in
+                GridRow {
+                    Text(name).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                    ForEach(table.rows.indices, id: \.self) { r in
+                        cell(table.rows[r][i], width: 200).gridColumnAlignment(.leading)
+                    }
+                }
+                .background(i % 2 == 1 ? Color.secondary.opacity(0.07) : Color.clear)
+            }
+        }
     }
 }
 
