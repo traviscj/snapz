@@ -156,7 +156,11 @@ struct RecordDetail: View {
                                 }
                             }
                         }
-                        Text(r.v?.pretty ?? "null").font(.caption.monospaced()).textSelection(.enabled)
+                        DataSection(title: r.ns, value: r.tableValue)
+                        DisclosureGroup("raw") {
+                            Text(r.v?.pretty ?? "null").font(.caption.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .font(.caption.monospaced()).foregroundStyle(.secondary)
                     } else {
                         Label("\(record.title) is no longer in \(index.actionSets[record.ns]?.title ?? record.ns)", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.green).font(.callout)

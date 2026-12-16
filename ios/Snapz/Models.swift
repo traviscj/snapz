@@ -132,6 +132,11 @@ struct PhotoMeta: Codable, Hashable {
 
     private enum CodingKeys: String, CodingKey { case barcodes, action, qty }
 
+    /// What transforms wrote, as named sections for tables (`overlays` is drawing instructions, not data).
+    var sections: [(key: String, value: JSONValue)] {
+        other.keys.sorted().filter { $0 != "overlays" }.map { ($0, other[$0]!) }
+    }
+
     /// One line per fact, keys sorted: what the detail view lists under the codes.
     var facts: [(key: String, value: String)] {
         other.keys.sorted().map { k in
@@ -141,6 +146,37 @@ struct PhotoMeta: Codable, Hashable {
         }
         .filter { $0.key != "fullness_of" || other["fullness"] == nil }
     }
+}
+
+/// An image a transform made from a photo that is not a version of it: a crop of something it
+/// found, a rendering of what it measured.
+struct DerivedImage: Codable, Identifiable, Hashable {
+    var id: String { token }
+    let token: String
+    /// The version it was made from.
+    let version: String?
+    let transform: String
+    let key: String
+    /// [x, y, w, h] as fractions of that version, when it is a part of it.
+    let region: [Double]?
+    let data: JSONValue?
+    let bytes: Int64
+    let width: Int?
+    let height: Int?
+    let url: String
+    let thumbUrl: String
+    let previewUrl: String
+
+    var aspect: CGFloat? {
+        guard let width, let height, width > 0, height > 0 else { return nil }
+        return CGFloat(width) / CGFloat(height)
+    }
+}
+
+/// What has been made of a photo. Only the derived images are read here.
+struct PhotoHistory: Codable {
+    let currentVersion: String?
+    let derived: [DerivedImage]?
 }
 
 struct Lenient<T: Codable & Hashable>: Codable, Hashable {
@@ -338,6 +374,12 @@ extension Record {
 
     /// The remaining fields on one line.
     var summary: String { ([title == k ? nil : k] + fields).compactMap { $0 }.joined(separator: "  ") }
+
+    /// The value for a table: without what a row or a header already shows.
+    var tableValue: JSONValue {
+        guard case .object(let o)? = v else { return v ?? .null }
+        return .object(o.filter { !["name", "badges", "upc", "hint"].contains($0.key) })
+    }
 
     /// Long text fields (an ingredient list), as (key, text).
     var prose: [(key: String, text: String)] {

@@ -429,6 +429,10 @@ struct PhotoDetailView: View {
     @State private var confirmDelete = false
     @State private var qty = 1
     @State private var busy = false
+    @State private var derived: [DerivedImage] = []
+    @State private var currentVersion: String?
+    /// A derived image standing in for the photo; nil = the photo itself.
+    @State private var shown: DerivedImage?
 
     private var actionSet: [CollectionAction] { app.collections.first { $0.slug == photo.collection }?.actionSet ?? [] }
     private var verb: CollectionAction? { actionSet.first { $0.name == photo.meta?.action } }
@@ -438,15 +442,26 @@ struct PhotoDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
                     if let api = app.api {
-                        RemoteImage(path: photo.url, api: api, maxPixel: 2400, fill: false)
-                            .aspectRatio(photo.aspect, contentMode: .fit)
-                            .overlay { DetectionBoxes(barcodes: photo.meta?.barcodes ?? []) }
+                        RemoteImage(path: shown?.previewUrl ?? photo.url, api: api, maxPixel: 2400, fill: false)
+                            .aspectRatio(shown.map(\.aspect) ?? photo.aspect, contentMode: .fit)
+                            .overlay {
+                                if shown == nil {
+                                    DetectionBoxes(barcodes: photo.meta?.barcodes ?? [])
+                                    DerivedRegions(derived: derived.filter { $0.version == currentVersion })
+                                }
+                            }
                             .frame(maxWidth: .infinity, minHeight: photo.aspect == nil ? 240 : 0)
+                            .frame(maxHeight: shown == nil ? nil : 420)
+                            .background(shown == nil ? Color.clear : Color.black)
+                            .onTapGesture { if shown != nil { shown = nil } }
                             .scaleEffect(zoom)
                             .gesture(MagnifyGesture().onChanged { zoom = max(1, min(6, $0.magnification)) }.onEnded { _ in withAnimation { zoom = 1 } })
                             .zIndex(1)
                     }
                     if !actionSet.isEmpty { verbBar.padding(.horizontal, 10) }
+                    if let api = app.api, !derived.isEmpty {
+                        DerivedStrip(derived: derived, currentVersion: currentVersion, shown: $shown, api: api).padding(.horizontal, 10)
+                    }
                     if !photo.barcodes.isEmpty {
                         CodePanel(barcodes: photo.meta?.barcodes ?? [], plain: photo.barcodes).padding(.horizontal, 10)
                     }
@@ -455,11 +470,14 @@ struct PhotoDetailView: View {
                         line("collection", photo.collection)
                         if let a = photo.meta?.action, verb == nil { line("action", a + (photo.meta?.qty.map { " × \($0)" } ?? "")) }
                         line("size", "\(photo.width.map(String.init) ?? "?")×\(photo.height.map(String.init) ?? "?")  \(Fmt.bytes(photo.bytes))")
-                        ForEach(photo.meta?.facts ?? [], id: \.key) { f in line(f.key, f.value, lines: 3) }
                         line("token", photo.token)
                     }
                     .font(.caption.monospaced())
                     .padding(.horizontal, 10)
+                    // What transforms read off it, one table per key.
+                    ForEach(photo.meta?.sections ?? [], id: \.key) { s in
+                        DataSection(title: s.key, value: s.value).padding(.horizontal, 10)
+                    }
                     TextField("note", text: $note, axis: .vertical).lineLimit(1...5).textFieldStyle(.roundedBorder).font(.callout).padding(.horizontal, 10)
                     if note != (photo.note ?? "") {
                         Button("Save note") { act { _ = try await $0.updatePhoto(photo.token, note: note) } }.padding(.horizontal, 10)
@@ -495,6 +513,12 @@ struct PhotoDetailView: View {
         }
         .onAppear { note = photo.note ?? ""; qty = photo.meta?.qty ?? 1 }
         .task { await app.refreshRecords() }
+        .task {
+            guard let h = try? await app.api?.history(photo.token) else { return }
+            currentVersion = h.currentVersion
+            // What was made from the photo as it is now comes first.
+            derived = (h.derived ?? []).sorted { ($0.version == h.currentVersion ? 0 : 1) < ($1.version == h.currentVersion ? 0 : 1) }
+        }
     }
 
     /// The collection's verbs, the photo's own one lit. A tap files the photo under that verb (again

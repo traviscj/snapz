@@ -184,6 +184,20 @@ final class SnapzGroceryUITests: XCTestCase {
         element("tile").tap()
         XCTAssertTrue(element("code-value").waitForExistence(timeout: 5), "no code panel in the detail sheet")
         XCTAssertTrue(element("code-name").waitForExistence(timeout: 8), "the code was not named from the records")
+        // SNAPZ_EXPECT_DERIVED=1: the newest pantry photo has derived images and list-shaped meta
+        if env["SNAPZ_EXPECT_DERIVED"] != nil {
+            let thumb = element("derived-thumb")
+            XCTAssertTrue(thumb.waitForExistence(timeout: 8), "no derived images in the detail sheet")
+            thumb.tap()
+            sleep(2)
+            shot("g6a-derived-shown")
+            thumb.tap()                                // back to the photo
+            app.swipeUp()
+            XCTAssertTrue(element("data-table").waitForExistence(timeout: 5), "meta lists are not shown as tables")
+            sleep(1)
+            shot("g6b-tables")
+            app.swipeDown()
+        }
         let count = app.buttons["label-count"]
         XCTAssertTrue(count.exists, "no verb bar in the detail sheet")
         if element("label-qty").exists { count.tap(); sleep(2) }   // left labelled by an earlier run: start bare

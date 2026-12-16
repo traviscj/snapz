@@ -246,6 +246,8 @@ struct API {
         return key
     }
 
+    func history(_ token: String) async throws -> PhotoHistory { try await get("/api/photos/\(token)/history") }
+
     func photo(_ token: String) async throws -> Photo { try await get("/api/photos/\(token)") }
 
     func exchangeDeviceToken(code: String, verifier: String, name: String) async throws -> DeviceToken {

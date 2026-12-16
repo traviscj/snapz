@@ -236,7 +236,8 @@ struct CodePanel: View {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text(index.actionSets[r.ns]?.title ?? r.ns).foregroundStyle(.secondary).frame(width: 78, alignment: .leading)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text((r.qty.map { "×\($0)  " } ?? "") + r.fields.joined(separator: "  ")).lineLimit(6)
+                                if let q = r.qty { Text("×\(q)").fontWeight(.bold) }
+                                KVGrid(pairs: DataLayout.pairs(r.tableValue).filter { $0.key != "qty" && !$0.key.hasSuffix("_at") && !$0.key.hasSuffix("photos") && $0.value.count <= 48 && !$0.key.contains(".") })
                                 ForEach(r.prose, id: \.key) { p in
                                     Text("\(p.key): \(p.text)").foregroundStyle(.secondary).lineLimit(8).textSelection(.enabled)
                                 }
