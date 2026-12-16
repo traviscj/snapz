@@ -791,8 +791,8 @@ class TokenStore @Inject constructor(
     }
     if (!plain.startsWith("snapz_")) return null
     val now = clock.millis()
-    return db.tx { c ->
-      val row = c.select(
+    val row = db.tx { c ->
+      c.select(
         """
         SELECT t.id, t.kind, t.principal, t.last_used_at_ms, t.read_only, t.admin, t.vault_id, t.expires_at_ms, t.parent_id, v.slug AS vault
         FROM api_tokens t LEFT JOIN vaults v ON v.id = t.vault_id AND v.deleted_at_ms IS NULL
@@ -809,11 +809,25 @@ class TokenStore @Inject constructor(
           // Pinned to a vault that has since been deleted: the credential dies with it.
           rs.longOrNull("vault_id") != null && rs.getString("vault") == null,
         )
-      }.firstOrNull()?.takeUnless { it.third } ?: return@tx null
-      // Coarse last-used tracking: at most one write per token per minute.
-      if (row.second == null || now - row.second!! > 60_000) c.exec("UPDATE api_tokens SET last_used_at_ms = ? WHERE id = ?", listOf(now, row.first.id))
-      row.first
+      }.firstOrNull()?.takeUnless { it.third }
+    } ?: return null
+    // Coarse last-used tracking: at most one write per token per minute. It is a transaction of
+    // its own and allowed to lose: an app refresh sends several requests at once with one token,
+    // and under snapshot isolation (MariaDB 11.6+ default) the writers that come second fail with
+    // "Record has changed since last read" (1020). Someone else just wrote the same thing.
+    if (row.second == null || now - row.second!! > 60_000) {
+      try {
+        db.tx { c ->
+          c.exec(
+            "UPDATE api_tokens SET last_used_at_ms = ? WHERE id = ? AND (last_used_at_ms IS NULL OR last_used_at_ms < ?)",
+            listOf(now, row.first.id, now - 60_000),
+          )
+        }
+      } catch (e: Exception) {
+        if (generateSequence<Throwable>(e) { it.cause }.none { it is java.sql.SQLException }) throw e
+      }
     }
+    return row.first
   }
 
   fun list(): List<TokenDto> = db.tx { c ->
