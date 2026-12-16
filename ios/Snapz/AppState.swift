@@ -37,6 +37,12 @@ final class AppState: ObservableObject {
     @Published var inboxSlug = "inbox" { didSet { Shared.defaults.set(inboxSlug, forKey: "inboxSlug") } }
 
     let queue = UploadQueue()
+    /// Derived records, by key: what the app knows about a decoded code, and the record verbs.
+    let records = RecordIndex()
+    /// What a record cache belongs to: another server or vault is another set of records.
+    var recordScope: String { "\(activeKey)|\(vault ?? "")" }
+
+    func refreshRecords(force: Bool = false) async { await records.refresh(api, scope: recordScope, force: force) }
     private let webSignIn = WebSignIn()
 
     init() {

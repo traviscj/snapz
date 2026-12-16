@@ -108,12 +108,38 @@ struct PhotoMeta: Codable, Hashable {
     /// The verb the photo was filed with (one of its collection's actions), and its quantity.
     let action: String?
     let qty: Int?
+    /// Everything else transforms wrote (expiry, fullness, caption, text, …), as it came.
+    let other: [String: JSONValue]
+
+    /// Keys this app shows in a place of their own, or that say nothing worth a line.
+    private static let handled: Set<String> = ["barcodes", "action", "qty", "source", "filename"]
 
     init(from decoder: Decoder) throws {
         let c = try? decoder.container(keyedBy: CodingKeys.self)
         action = try? c?.decode(String.self, forKey: .action)
         qty = try? c?.decode(Int.self, forKey: .qty)
         barcodes = ((try? c?.decode([Lenient<Barcode>].self, forKey: .barcodes)) ?? []).compactMap(\.value)
+        let all = (try? decoder.singleValueContainer().decode([String: JSONValue].self)) ?? [:]
+        other = all.filter { !Self.handled.contains($0.key) && $0.value != .null }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(barcodes, forKey: .barcodes)
+        try c.encodeIfPresent(action, forKey: .action)
+        try c.encodeIfPresent(qty, forKey: .qty)
+    }
+
+    private enum CodingKeys: String, CodingKey { case barcodes, action, qty }
+
+    /// One line per fact, keys sorted: what the detail view lists under the codes.
+    var facts: [(key: String, value: String)] {
+        other.keys.sorted().map { k in
+            let v = other[k]!
+            if k == "fullness", let f = v.number { return (k, "\(Int((f * 100).rounded()))%" + (other["fullness_of"]?.string.map { " of \($0)" } ?? "")) }
+            return (k, v.compact)
+        }
+        .filter { $0.key != "fullness_of" || other["fullness"] == nil }
     }
 }
 
@@ -170,6 +196,46 @@ struct Barcode: Codable, Hashable {
         box = try? c.decode([Double].self, forKey: .box)
         source = try? c.decode(String.self, forKey: .source)
     }
+
+    /// What records about this code are keyed by: the UPC-A form of an EAN-13 that is one (phones
+    /// report 13 digits with a leading 0, other decoders the 12 after it), the value itself otherwise.
+    var key: String { Barcode.key(value) }
+
+    static func key(_ value: String) -> String {
+        value.count == 13 && value.first == "0" && value.allSatisfy(\.isASCII) && value.allSatisfy(\.isNumber) ? String(value.dropFirst()) : value
+    }
+
+    /// EAN-13 / UPC-A / QR …: the symbology as people write it.
+    var kind: String {
+        switch symbology.lowercased().replacingOccurrences(of: "-", with: "").replacingOccurrences(of: "_", with: "") {
+        case "ean13": return key != value ? "UPC-A" : "EAN-13"
+        case "ean8": return "EAN-8"
+        case "upca": return "UPC-A"
+        case "upce": return "UPC-E"
+        case "qr", "qrcode": return "QR"
+        case "code128": return "Code 128"
+        case "code39": return "Code 39"
+        case "datamatrix": return "DataMatrix"
+        case "pdf417": return "PDF417"
+        case "itf14": return "ITF-14"
+        default: return symbology.uppercased()
+        }
+    }
+
+    /// GS1 mod-10 check for all-digit retail codes (8, 12, 13 or 14 digits); nil when it does not apply.
+    var checkDigitOK: Bool? {
+        let digits = value.compactMap(\.wholeNumberValue)
+        guard digits.count == value.count, [8, 12, 13, 14].contains(digits.count) else { return nil }
+        let sum = digits.dropLast().reversed().enumerated().reduce(0) { $0 + $1.element * ($1.offset % 2 == 0 ? 3 : 1) }
+        return (10 - sum % 10) % 10 == digits.last
+    }
+
+    /// The code's content as a link, when it is one (QR codes mostly).
+    var link: URL? {
+        guard let u = URL(string: value.trimmingCharacters(in: .whitespacesAndNewlines)), let scheme = u.scheme?.lowercased(),
+              ["http", "https"].contains(scheme), u.host != nil else { return nil }
+        return u
+    }
 }
 
 /// Arbitrary JSON (record values are whatever a transform wrote).
@@ -210,6 +276,23 @@ enum JSONValue: Codable, Hashable {
         }
     }
 
+    var string: String? { if case .string(let v) = self { return v.isEmpty ? nil : v }; return nil }
+    var number: Double? { if case .number(let v) = self { return v }; return nil }
+    var array: [JSONValue]? { if case .array(let v) = self { return v }; return nil }
+    subscript(key: String) -> JSONValue? { if case .object(let o) = self { return o[key] }; return nil }
+
+    /// As JSONSerialization wants it (request bodies).
+    var any: Any {
+        switch self {
+        case .null: return NSNull()
+        case .bool(let v): return v
+        case .number(let v): return v == v.rounded() && abs(v) < 1e15 ? Int64(v) as Any : v as Any
+        case .string(let v): return v
+        case .array(let v): return v.map(\.any)
+        case .object(let v): return v.mapValues(\.any)
+        }
+    }
+
     var pretty: String {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -231,6 +314,51 @@ struct Record: Codable, Identifiable, Hashable {
     let v: JSONValue?
     let updatedAt: Date
     let feedSyncId: Int64?
+}
+
+extension Record {
+    /// What a list row leads with: the value's `name` when it has one, the key otherwise.
+    var title: String { v?["name"]?.string ?? k }
+
+    /// The quantity a row shows (and the default for a verb that takes one).
+    var qty: Int? { v?["qty"]?.number.map { Int($0) } }
+
+    /// The remaining fields on one line. Long lists (events, photos) and nulls are left to the detail sheet.
+    var summary: String {
+        guard case .object(let o)? = v else { return v?.compact ?? "null" }
+        let rest = o.keys.sorted().filter { !["name", "qty", "photos", "events", "want_photos", "upc", "hint"].contains($0) }.compactMap { key -> String? in
+            if case .null = o[key]! { return nil }
+            return "\(key)=\(o[key]!.compact)"
+        }
+        return ([title == k ? nil : k] + rest).compactMap { $0 }.joined(separator: "  ")
+    }
+
+    /// Photo tokens the value points at (`photos` or `want_photos`).
+    var photoTokens: [String] { (v?["photos"]?.array ?? v?["want_photos"]?.array ?? []).compactMap(\.string) }
+}
+
+/// The verbs records in one namespace can be given, declared by whatever writes that namespace as
+/// `action_sets/<ns>`. Applying one appends to `action_log`; the declarer consumes that and the
+/// record changes (or disappears) as a result. This app only shows buttons: it knows no verb.
+struct RecordActionSet: Hashable {
+    let ns: String
+    let title: String?
+    let icon: String?
+    let actions: [CollectionAction]
+
+    init?(_ r: Record) {
+        guard let list = r.v?["actions"]?.array else { return nil }
+        ns = r.k
+        title = r.v?["title"]?.string
+        icon = r.v?["icon"]?.string
+        actions = list.compactMap { a in
+            guard let name = a["name"]?.string else { return nil }
+            var takes: Bool? = nil
+            if case .bool(let b)? = a["qty"] { takes = b }
+            return CollectionAction(name: name, label: a["label"]?.string, qty: takes)
+        }
+        if actions.isEmpty { return nil }
+    }
 }
 
 struct NamespaceList: Codable { let namespaces: [RecordNamespace] }

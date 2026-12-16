@@ -12,6 +12,7 @@ struct SnapzApp: App {
             }
             .environmentObject(app)
             .environmentObject(app.queue)
+            .environmentObject(app.records)
             .alert("Snapz", isPresented: Binding(get: { app.error != nil }, set: { if !$0 { app.error = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -31,7 +32,7 @@ struct SnapzApp: App {
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active, app.signedIn else { return }
                 app.queue.rescan()
-                Task { await app.refreshVaults(); await app.refreshCollections() }
+                Task { await app.refreshVaults(); await app.refreshCollections(); await app.refreshRecords() }
             }
         }
     }
@@ -140,7 +141,7 @@ struct MainView: View {
         .cover(isPresented: $showCamera) { CaptureView() }
         .sheet(isPresented: $showQueue) { QueueView() }
         .sheet(isPresented: $showSettings) { SettingsView() }
-        .task { await app.refreshVaults(); await app.refreshCollections() }
+        .task { await app.refreshVaults(); await app.refreshCollections(); await app.refreshRecords() }
     }
 }
 

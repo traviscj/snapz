@@ -8,6 +8,7 @@ struct GridRoute: Hashable {
 
 struct CollectionsView: View {
     @EnvironmentObject private var app: AppState
+    @EnvironmentObject private var index: RecordIndex
 
     private func inboxRow(_ inbox: PhotoCollection) -> some View {
         HStack(spacing: 6) {
@@ -59,6 +60,28 @@ struct CollectionsView: View {
             } header: {
                 Text("collections").font(.caption2.monospaced()).foregroundStyle(.secondary)
             }
+            // Namespaces whose owner declared verbs and a title are lists to work through (groceries).
+            if !index.lists.isEmpty {
+                Section {
+                    ForEach(index.lists, id: \.set.ns) { l in
+                        NavigationLink(value: RecordsRoute(ns: l.set.ns)) {
+                            HStack(spacing: 6) {
+                                Text(l.set.icon ?? "☰").frame(width: 22)
+                                Text(l.set.title ?? l.set.ns).fontWeight(l.count > 0 ? .bold : .regular)
+                                Spacer(minLength: 4)
+                                Text("\(l.count)").frame(minWidth: 36, alignment: .trailing)
+                                Text(l.set.actions.map(\.title).joined(separator: " "))
+                                    .foregroundStyle(.secondary).lineLimit(1).frame(width: 72, alignment: .trailing).minimumScaleFactor(0.6)
+                                Text(Fmt.age(l.updatedAt)).foregroundStyle(.secondary).frame(width: 34, alignment: .trailing)
+                            }
+                            .font(.callout.monospaced())
+                        }
+                        .accessibilityIdentifier("list-\(l.set.ns)")
+                    }
+                } header: {
+                    Text("lists").font(.caption2.monospaced()).foregroundStyle(.secondary)
+                }
+            }
             Section {
                 NavigationLink(value: RecordsRoute(ns: nil)) {
                     HStack(spacing: 6) {
@@ -76,7 +99,7 @@ struct CollectionsView: View {
         .navigationDestination(for: GridRoute.self) { PhotoGridView(collection: $0.collection) }
         .navigationDestination(for: RecordsRoute.self) { RecordsView(ns: $0.ns) }
         .navigationDestination(for: TriageRoute.self) { _ in TriageView() }
-        .refreshable { await app.refreshCollections() }
+        .refreshable { await app.refreshCollections(); await app.refreshRecords(force: true) }
         .toolbar {
             ToolbarItem(placement: .secondaryAction) {
                 Button { newName = ""; newIcon = ""; showNew = true } label: { Label("New collection", systemImage: "plus") }
@@ -132,6 +155,11 @@ struct PhotoGridView: View {
     @State private var open: Photo?
     @State private var showCamera = false
     @EnvironmentObject private var queue: UploadQueue
+    @EnvironmentObject private var index: RecordIndex
+    /// How the grid is cut into sections; one choice for every collection.
+    @AppStorage("gridGrouping") private var grouping = GridGrouping.day
+
+    private var groups: [PhotoGroup] { PhotoGroup.make(photos, by: grouping) { index.name(for: $0) } }
 
     private let columns = [GridItem(.adaptive(minimum: 88), spacing: 1)]
 
@@ -165,13 +193,19 @@ struct PhotoGridView: View {
     var body: some View {
         ScrollView {
             header
-            LazyVGrid(columns: columns, spacing: 1) {
-                ForEach(photos) { p in
-                    tile(p)
-                        .onTapGesture {
-                            if selecting { if !selected.insert(p.token).inserted { selected.remove(p.token) } } else { open = p }
+            LazyVGrid(columns: columns, spacing: 1, pinnedViews: [.sectionHeaders]) {
+                ForEach(groups) { g in
+                    Section {
+                        ForEach(g.photos) { p in
+                            tile(p)
+                                .onTapGesture {
+                                    if selecting { if !selected.insert(p.token).inserted { selected.remove(p.token) } } else { open = p }
+                                }
+                                .onAppear { if p.id == photos.last?.id { Task { await load(reset: false) } } }
                         }
-                        .onAppear { if p.id == photos.last?.id { Task { await load(reset: false) } } }
+                    } header: {
+                        if grouping != .none { groupHeader(g) }
+                    }
                 }
             }
         }
@@ -183,6 +217,16 @@ struct PhotoGridView: View {
                 ToolbarItem(placement: .primaryAction) {
                     ShareLink(item: shareURL, subject: Text(collection ?? "all")) { Image(systemName: "square.and.arrow.up") }
                         .accessibilityIdentifier("share-collection")
+                }
+            }
+            if !selecting {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Picker("Group", selection: $grouping) {
+                            ForEach(GridGrouping.allCases) { Text($0.title).tag($0) }
+                        }
+                    } label: { Image(systemName: grouping == .none ? "rectangle.grid.1x2" : "rectangle.grid.1x2.fill") }
+                    .accessibilityIdentifier("group-menu")
                 }
             }
             ToolbarItem(placement: .primaryAction) {
@@ -212,7 +256,7 @@ struct PhotoGridView: View {
             }
         }
         .refreshable { await load(reset: true) }
-        .task { if !loaded { await load(reset: true) } }
+        .task { if !loaded { await load(reset: true) }; await app.refreshRecords() }
         .sheet(item: $open) { p in
             PhotoDetailView(photo: p) { Task { await load(reset: true) } }
         }
@@ -248,8 +292,18 @@ struct PhotoGridView: View {
                 .overlay { RemoteImage(path: p.thumbUrl, api: api, maxPixel: 300) }
                 .clipped()
                 .overlay(alignment: .topLeading) {
+                    // What it is when a record names the code, the digits otherwise; +n for more codes.
                     if let code = p.barcodes.first {
-                        Text(code).font(.system(size: 8, design: .monospaced)).foregroundStyle(.green).padding(.horizontal, 2).background(.black.opacity(0.65))
+                        Text((index.name(for: code) ?? Barcode.key(code)) + (p.barcodes.count > 1 ? " +\(p.barcodes.count - 1)" : ""))
+                            .font(.system(size: 8, weight: .semibold, design: .monospaced)).foregroundStyle(.green).lineLimit(1)
+                            .padding(.horizontal, 2).background(.black.opacity(0.65))
+                    }
+                }
+                .overlay(alignment: .bottomLeading) {
+                    if let a = p.meta?.action {
+                        Text((here?.actionSet.first { $0.name == a }?.title ?? a) + (p.meta?.qty.map { " \($0)" } ?? ""))
+                            .font(.system(size: 8, weight: .bold, design: .monospaced)).foregroundStyle(.black).lineLimit(1)
+                            .padding(.horizontal, 2).background(Color.yellow.opacity(0.9))
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
@@ -267,6 +321,30 @@ struct PhotoGridView: View {
                 .accessibilityIdentifier("tile")
                 .accessibilityAddTraits(.isButton)
         }
+    }
+
+    /// One line per section: what it is, how much is in it. While selecting, tapping it takes
+    /// (or drops) the whole section, so a sitting can be labelled or moved in two taps.
+    private func groupHeader(_ g: PhotoGroup) -> some View {
+        let tokens = Set(g.photos.map(\.token))
+        let all = selecting && tokens.isSubset(of: selected)
+        return HStack(spacing: 6) {
+            if selecting { Image(systemName: all ? "checkmark.circle.fill" : "circle").foregroundStyle(all ? Color.accentColor : Color.secondary) }
+            Text(g.title).fontWeight(.semibold).lineLimit(1)
+            Spacer(minLength: 4)
+            if g.codes > 0 { Text("\(g.codes) code\(g.codes == 1 ? "" : "s")").foregroundStyle(.green) }
+            Text("\(g.photos.count)")
+            Text(Fmt.bytes(g.photos.reduce(0) { $0 + $1.bytes })).foregroundStyle(.secondary)
+        }
+        .font(.caption.monospaced())
+        .padding(.horizontal, 8).padding(.vertical, 3)
+        .background(.bar)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard selecting else { return }
+            if all { selected.subtract(tokens) } else { selected.formUnion(tokens) }
+        }
+        .accessibilityIdentifier("group-header")
     }
 
     /// [plain]: no verb step (copies keep whatever the destination clears or allows).
@@ -331,14 +409,25 @@ struct DetectionBoxes: View {
 }
 
 struct PhotoDetailView: View {
-    let photo: Photo
+    @State private var photo: Photo
     var onChange: () -> Void
 
+    init(photo: Photo, onChange: @escaping () -> Void) {
+        _photo = State(initialValue: photo)
+        self.onChange = onChange
+    }
+
     @EnvironmentObject private var app: AppState
+    @EnvironmentObject private var index: RecordIndex
     @Environment(\.dismiss) private var dismiss
     @State private var note = ""
     @State private var zoom: CGFloat = 1
     @State private var confirmDelete = false
+    @State private var qty = 1
+    @State private var busy = false
+
+    private var actionSet: [CollectionAction] { app.collections.first { $0.slug == photo.collection }?.actionSet ?? [] }
+    private var verb: CollectionAction? { actionSet.first { $0.name == photo.meta?.action } }
 
     var body: some View {
         NavigationStack {
@@ -353,12 +442,16 @@ struct PhotoDetailView: View {
                             .gesture(MagnifyGesture().onChanged { zoom = max(1, min(6, $0.magnification)) }.onEnded { _ in withAnimation { zoom = 1 } })
                             .zIndex(1)
                     }
+                    if !actionSet.isEmpty { verbBar.padding(.horizontal, 10) }
+                    if !photo.barcodes.isEmpty {
+                        CodePanel(barcodes: photo.meta?.barcodes ?? [], plain: photo.barcodes).padding(.horizontal, 10)
+                    }
                     Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 1) {
                         line("taken", "\(Fmt.stamp.string(from: photo.takenAt))  (\(Fmt.age(photo.takenAt)))")
                         line("collection", photo.collection)
-                        if let a = photo.meta?.action { line("action", a + (photo.meta?.qty.map { " × \($0)" } ?? "")) }
+                        if let a = photo.meta?.action, verb == nil { line("action", a + (photo.meta?.qty.map { " × \($0)" } ?? "")) }
                         line("size", "\(photo.width.map(String.init) ?? "?")×\(photo.height.map(String.init) ?? "?")  \(Fmt.bytes(photo.bytes))")
-                        if !photo.barcodes.isEmpty { line("barcodes", photo.barcodes.joined(separator: " ")) }
+                        ForEach(photo.meta?.facts ?? [], id: \.key) { f in line(f.key, f.value, lines: 3) }
                         line("token", photo.token)
                     }
                     .font(.caption.monospaced())
@@ -381,14 +474,6 @@ struct PhotoDetailView: View {
                                 }
                             }
                         }
-                        if let here = app.collections.first(where: { $0.slug == photo.collection }), !here.actionSet.isEmpty {
-                            Menu("Label…") {
-                                ForEach(here.actionSet) { a in
-                                    Button(a.title) { act { _ = try await $0.updatePhoto(photo.token, action: a.name, qty: a.takesQty ? 1 : nil) } }
-                                }
-                                Button("no verb") { act { _ = try await $0.updatePhoto(photo.token, action: "") } }
-                            }
-                        }
                         Menu("Copy to…") {
                             ForEach(app.collections) { c in
                                 Button("\(c.icon ?? "") \(c.slug)") { act { _ = try await $0.copyPhoto(photo.token, to: c.slug) } }
@@ -404,13 +489,56 @@ struct PhotoDetailView: View {
                 Text("It can be restored from the web UI's trash.")
             }
         }
-        .onAppear { note = photo.note ?? "" }
+        .onAppear { note = photo.note ?? ""; qty = photo.meta?.qty ?? 1 }
+        .task { await app.refreshRecords() }
     }
 
-    private func line(_ k: String, _ v: String) -> some View {
+    /// The collection's verbs, the photo's own one lit. A tap files the photo under that verb (again
+    /// to clear it); the stepper is the quantity, applied at once when the verb takes one. The
+    /// sheet stays open: what the records say about the code follows a few seconds later.
+    private var verbBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 5) {
+                ForEach(actionSet) { a in
+                    let on = a.name == verb?.name
+                    Button { label(on ? nil : a, qty: qty) } label: {
+                        Text(a.title + (on && a.takesQty ? " \(qty)" : ""))
+                            .font(.caption.monospaced().weight(.bold)).foregroundStyle(on ? Color.black : Color.primary)
+                            .padding(.horizontal, 8).padding(.vertical, 5)
+                            .background(on ? Color.yellow : Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("label-\(a.name)")
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+                if verb?.takesQty == true {
+                    Stepper("", value: Binding(get: { qty }, set: { qty = $0; label(verb, qty: $0) }), in: 1...99).labelsHidden().scaleEffect(0.85, anchor: .leading)
+                        .accessibilityIdentifier("label-qty")
+                }
+            }
+        }
+        .disabled(busy)
+    }
+
+    private func label(_ a: CollectionAction?, qty n: Int) {
+        guard let api = app.api else { return }
+        busy = true
+        Task {
+            do {
+                photo = try await api.updatePhoto(photo.token, action: a?.name ?? "", qty: a?.takesQty == true ? n : nil)
+                busy = false
+                onChange()
+                // Whoever owns the verbs re-derives its records from this; show that when it lands.
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                await app.refreshRecords(force: true)
+            } catch { busy = false; app.error = error.localizedDescription }
+        }
+    }
+
+    private func line(_ k: String, _ v: String, lines: Int = 1) -> some View {
         GridRow {
             Text(k).foregroundStyle(.secondary)
-            Text(v).textSelection(.enabled).lineLimit(1)
+            Text(v).textSelection(.enabled).lineLimit(lines)
         }
     }
 

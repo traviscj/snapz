@@ -11,6 +11,7 @@ import SwiftUI
 struct CaptureView: View {
     @EnvironmentObject private var app: AppState
     @EnvironmentObject private var queue: UploadQueue
+    @EnvironmentObject private var index: RecordIndex
     @Environment(\.dismiss) private var dismiss
     @StateObject private var camera = CameraController()
     @AppStorage("captureAuto") private var auto = true
@@ -90,6 +91,7 @@ struct CaptureView: View {
         .sensoryFeedback(.impact(weight: .light), trigger: shots)
         .sensoryFeedback(.selection, trigger: locked.map(\.value))
         .task { await camera.start() }
+        .task { await app.refreshRecords() }
         .onAppear { actionName = UserDefaults.standard.string(forKey: actionKey) ?? "" }
         .onChange(of: app.captureCollection) { _, _ in actionName = UserDefaults.standard.string(forKey: actionKey) ?? ""; qty = 1 }
         .onDisappear { camera.stop(); autoFire?.cancel() }
@@ -131,7 +133,9 @@ struct CaptureView: View {
                 ctx.stroke(outline, with: .color(color), lineWidth: code.locked ? 3 : 1.5)
                 let top = code.corners.min { $0.y < $1.y }!
                 let minX = code.corners.map(\.x).min()!
-                let label = Text("\(done ? "✓ " : "")\(code.symbology) \(code.value)").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundColor(.black)
+                // Say what it is when the records know the code: name, on the list, how many there are.
+                let known = index.brief(for: code.value).map { "\n\($0)" } ?? ""
+                let label = Text("\(done ? "✓ " : "")\(code.symbology) \(code.value)\(known)").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundColor(.black)
                 let resolved = ctx.resolve(label)
                 let sz = resolved.measure(in: size)
                 let origin = CGPoint(x: max(4, min(size.width - sz.width - 8, minX)), y: max(4, top.y - sz.height - 6))
@@ -223,7 +227,7 @@ struct CaptureView: View {
         if !captured.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(captured.suffix(6), id: \.self) { v in
-                    Text("✓ \(v)").lineLimit(1)
+                    Text("✓ \(index.name(for: v) ?? v)").lineLimit(1)
                 }
             }
             .font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(.green)

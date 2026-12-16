@@ -98,11 +98,21 @@ extension View {
 
 enum Pasteboard {
     static var string: String? {
-        #if canImport(UIKit)
-        UIPasteboard.general.string
-        #else
-        NSPasteboard.general.string(forType: .string)
-        #endif
+        get {
+            #if canImport(UIKit)
+            UIPasteboard.general.string
+            #else
+            NSPasteboard.general.string(forType: .string)
+            #endif
+        }
+        set {
+            #if canImport(UIKit)
+            UIPasteboard.general.string = newValue
+            #else
+            NSPasteboard.general.clearContents()
+            if let newValue { NSPasteboard.general.setString(newValue, forType: .string) }
+            #endif
+        }
     }
 }
 

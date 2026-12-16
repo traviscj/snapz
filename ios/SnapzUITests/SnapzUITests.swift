@@ -117,6 +117,98 @@ final class SnapzUITests: XCTestCase {
     }
 }
 
+/// The grocery list, end to end, against a server where `scripts/pantry_orders.py --follow` is
+/// running and the pantry holds a barcode scan the product lookup can name (SNAPZ_LIST_UPC, the
+/// UPC-A form). It buys that item: run it against a throwaway server.
+final class SnapzGroceryUITests: XCTestCase {
+    private var app: XCUIApplication!
+    private let env = ProcessInfo.processInfo.environment
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        guard let url = env["SNAPZ_URL"], let token = env["SNAPZ_TOKEN"], env["SNAPZ_LIST_UPC"] != nil else {
+            throw XCTSkip("set TEST_RUNNER_SNAPZ_URL, TEST_RUNNER_SNAPZ_TOKEN and TEST_RUNNER_SNAPZ_LIST_UPC")
+        }
+        app = XCUIApplication()
+        app.launchEnvironment["SNAPZ_DEBUG_TOKEN"] = token
+        app.launchArguments += ["-serverURL", url]
+        app.launch()
+    }
+
+    private func shot(_ name: String) {
+        guard let dir = env["SNAPZ_SHOTS"] else { return }
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+    }
+
+    private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
+
+    func testGroupsCodesAndGroceryList() throws {
+        let upc = env["SNAPZ_LIST_UPC"]!
+        // the declared list shows up on the main screen
+        let list = element("list-order_items")
+        XCTAssertTrue(list.waitForExistence(timeout: 15), "no grocery list on the main screen: is the worker running?")
+        shot("g1-main")
+
+        // grid, cut into sections; the grouping can be changed
+        app.staticTexts["pantry"].tap()
+        XCTAssertTrue(element("tile").waitForExistence(timeout: 10), "no photo tiles in pantry")
+        func group(_ title: String) {
+            element("group-menu").tap()
+            XCTAssertTrue(app.buttons[title].waitForExistence(timeout: 3), "no '\(title)' in the grouping menu")
+            app.buttons[title].tap()
+            sleep(1)
+        }
+        group("by day")                               // the choice is remembered: start from a known one
+        XCTAssertTrue(element("group-header").waitForExistence(timeout: 5), "grid has no section headers")
+        let days = app.descendants(matching: .any).matching(identifier: "group-header").count
+        sleep(2)
+        shot("g2-grid-day")
+        for (title, name) in [("by session", "g3-grid-session"), ("by code", "g4-grid-code")] {
+            group(title)
+            shot(name)
+        }
+        XCTAssertGreaterThanOrEqual(app.descendants(matching: .any).matching(identifier: "group-header").count, days, "by code should not have fewer sections than by day here")
+
+        // a section header selects its whole section
+        app.buttons["Select"].tap()
+        element("group-header").tap()
+        XCTAssertFalse(app.staticTexts["0 selected"].exists, "tapping a section header selected nothing")
+        shot("g5-select-section")
+        app.buttons["Done"].tap()
+
+        // detail: the code panel names the thing and the verb bar files the photo
+        element("tile").tap()
+        XCTAssertTrue(element("code-value").waitForExistence(timeout: 5), "no code panel in the detail sheet")
+        XCTAssertTrue(element("code-name").waitForExistence(timeout: 8), "the code was not named from the records")
+        let count = app.buttons["label-count"]
+        XCTAssertTrue(count.exists, "no verb bar in the detail sheet")
+        if element("label-qty").exists { count.tap(); sleep(2) }   // left labelled by an earlier run: start bare
+        sleep(1)
+        shot("g6-detail")
+        count.tap()
+        XCTAssertTrue(element("label-qty").waitForExistence(timeout: 5), "filing under a verb with a quantity showed no stepper")
+        shot("g7-detail-labelled")
+        count.tap()                                   // again: clears it
+        XCTAssertFalse(element("label-qty").waitForExistence(timeout: 3), "second tap did not clear the verb")
+        app.buttons["Close"].tap()
+
+        // the list: buy one item, watch it leave
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        list.tap()
+        XCTAssertTrue(element("list-totals").waitForExistence(timeout: 8), "list header missing")
+        let got = element("act-bought-\(upc)")
+        XCTAssertTrue(got.waitForExistence(timeout: 8), "no GOT IT button for \(upc)")
+        shot("g8-list")
+        got.tap()
+        XCTAssertTrue(element("undo-\(upc)").waitForExistence(timeout: 5), "a sent tap should offer undo")
+        shot("g9-list-sent")
+        let gone = NSPredicate(format: "exists == false")
+        expectation(for: gone, evaluatedWith: element("record-\(upc)"))
+        waitForExpectations(timeout: 30)
+        shot("g10-list-after")
+    }
+}
+
 /// Share → Snapz from the Photos app (the simulator ships with sample photos).
 /// Same environment as above; SNAPZ_SHARE_COUNT (default 2) photos go to the inbox.
 final class SnapzShareUITests: XCTestCase {

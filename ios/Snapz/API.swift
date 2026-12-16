@@ -222,6 +222,32 @@ struct API {
         return l.records
     }
 
+    func putRecord(ns: String, k: String, v: JSONValue) async throws -> Record {
+        var r = request("PUT", "/api/records/\(ns)/\(k)")
+        r.httpBody = try JSONSerialization.data(withJSONObject: v.any, options: [.fragmentsAllowed])
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return try API.decoder.decode(Record.self, from: try await send(r))
+    }
+
+    func deleteRecord(ns: String, k: String) async throws {
+        let _: [String: Bool] = try await send("DELETE", "/api/records/\(ns)/\(k)")
+    }
+
+    /// Apply a verb to a record: an `action_log` entry the namespace's owner consumes. Returns the
+    /// entry's key; deleting it (`deleteRecord(ns: "action_log", …)`) is the undo.
+    func act(on record: Record, action: String, qty: Int?) async throws -> String {
+        let key = String(format: "%013lld-%08x", Int64(Date().timeIntervalSince1970 * 1000), UInt32.random(in: 0...UInt32.max))
+        var v: [String: JSONValue] = [
+            "ns": .string(record.ns), "k": .string(record.k), "action": .string(action),
+            "at": .string(ISO8601DateFormatter().string(from: Date())),
+        ]
+        if let qty { v["qty"] = .number(Double(qty)) }
+        _ = try await putRecord(ns: "action_log", k: key, v: .object(v))
+        return key
+    }
+
+    func photo(_ token: String) async throws -> Photo { try await get("/api/photos/\(token)") }
+
     func exchangeDeviceToken(code: String, verifier: String, name: String) async throws -> DeviceToken {
         try await send("POST", "/auth/device-token", json: ["code": code, "verifier": verifier, "name": name])
     }
