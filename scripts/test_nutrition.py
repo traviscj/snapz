@@ -7,7 +7,7 @@ import unittest
 os.environ.setdefault("SNAPZ_TOKEN", "unused")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dairy import milk_scan  # noqa: E402
-from nutrition import compose  # noqa: E402
+from nutrition import compose, is_item  # noqa: E402
 
 
 class MilkScan(unittest.TestCase):
@@ -61,6 +61,13 @@ class MilkScan(unittest.TestCase):
     def test_unknown(self):
         self.assertEqual(self.status(""), "unknown")
         self.assertEqual(self.status(None), "unknown")
+
+
+class Codes(unittest.TestCase):
+    def test_items(self):
+        self.assertTrue(is_item("0846659000455") and is_item("846659000455"))
+        for code in ("9780138176396", "9771234567003", "alaninu.com", "12345"):
+            self.assertFalse(is_item(code), code)
 
 
 class Compose(unittest.TestCase):

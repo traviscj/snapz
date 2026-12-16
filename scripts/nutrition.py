@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Barcodes -> nutrition facts and a milk check on the ingredients.
 
-Every live photo with a retail barcode, in any collection, gets its product looked up once:
+Every live photo with a retail barcode (books and magazines aside), in any collection, gets its
+product looked up once:
 
     nutrition/<upc> = {"upc", "name", "serving", "per": "serving" | "100g", "kcal", "fat_g", "sat_fat_g",
                        "carbs_g", "sugars_g", "fiber_g", "protein_g", "sodium_mg", "ingredients",
@@ -53,8 +54,9 @@ def upc_key(code):
 
 
 def is_item(code):
+    """A retail product code that could be food: not a QR code, and not a book or magazine (ISBN / ISSN prefixes)."""
     code = str(code).strip()
-    return code.isdigit() and len(code) in (8, 12, 13, 14)
+    return code.isdigit() and len(code) in (8, 12, 13, 14) and not (len(code) == 13 and code[:3] in ("977", "978", "979"))
 
 
 def _num(v):
