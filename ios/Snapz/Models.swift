@@ -323,18 +323,43 @@ extension Record {
     /// The quantity a row shows (and the default for a verb that takes one).
     var qty: Int? { v?["qty"]?.number.map { Int($0) } }
 
-    /// The remaining fields on one line. Long lists (events, photos) and nulls are left to the detail sheet.
-    var summary: String {
-        guard case .object(let o)? = v else { return v?.compact ?? "null" }
-        let rest = o.keys.sorted().filter { !["name", "qty", "photos", "events", "want_photos", "upc", "hint"].contains($0) }.compactMap { key -> String? in
-            if case .null = o[key]! { return nil }
-            return "\(key)=\(o[key]!.compact)"
+    /// The value's short scalar fields as `key=value`: what fits on a line. Nested values, long
+    /// text and timestamps are left to the detail sheet (and `prose`).
+    var fields: [String] {
+        guard case .object(let o)? = v else { return v.map { [$0.compact] } ?? [] }
+        return o.keys.sorted().filter { !["name", "qty", "upc", "hint"].contains($0) && !$0.hasSuffix("_at") }.compactMap { key -> String? in
+            switch o[key]! {
+            case .null, .object, .array: return nil
+            case .string(let s) where s.count > 48: return nil
+            default: return "\(key)=\(o[key]!.compact)"
+            }
         }
-        return ([title == k ? nil : k] + rest).compactMap { $0 }.joined(separator: "  ")
+    }
+
+    /// The remaining fields on one line.
+    var summary: String { ([title == k ? nil : k] + fields).compactMap { $0 }.joined(separator: "  ") }
+
+    /// Long text fields (an ingredient list), as (key, text).
+    var prose: [(key: String, text: String)] {
+        guard case .object(let o)? = v else { return [] }
+        return o.keys.sorted().compactMap { key in o[key]?.string.flatMap { $0.count > 48 ? (key, $0) : nil } }
+    }
+
+    /// Flags the record's writer wants shown wherever the record's key turns up:
+    /// `badges: [{"text": "MILK", "level": "bad" | "warn" | "ok"}]`. This app gives them no meaning.
+    var badges: [RecordBadge] {
+        (v?["badges"]?.array ?? []).compactMap { b in b["text"]?.string.map { RecordBadge(text: $0, level: b["level"]?.string ?? "") } }
     }
 
     /// Photo tokens the value points at (`photos` or `want_photos`).
     var photoTokens: [String] { (v?["photos"]?.array ?? v?["want_photos"]?.array ?? []).compactMap(\.string) }
+}
+
+struct RecordBadge: Hashable {
+    let text: String
+    let level: String
+    /// Worth a mark on a thumbnail (as opposed to reassurance, which only the detail shows).
+    var loud: Bool { level == "bad" || level == "warn" }
 }
 
 /// The verbs records in one namespace can be given, declared by whatever writes that namespace as

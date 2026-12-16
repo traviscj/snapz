@@ -8,6 +8,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dairy  # noqa: E402,F401  (vision_transforms needs it beside it)
 import photo_facts  # noqa: E402,F401  (importing registers the transforms)
 import vision_transforms  # noqa: E402,F401
 from snapz import run  # noqa: E402

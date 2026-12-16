@@ -48,6 +48,13 @@ final class RecordIndex: ObservableObject {
         records(for: code).lazy.compactMap { $0.v?["name"]?.string }.first
     }
 
+    /// Flags any record raises about a code, loudest first.
+    func badges(for code: String) -> [RecordBadge] {
+        var seen = Set<RecordBadge>()
+        let all = records(for: code).flatMap(\.badges).filter { seen.insert($0).inserted }
+        return all.filter { $0.level == "bad" } + all.filter { $0.level == "warn" } + all.filter { !$0.loud }
+    }
+
     /// One line for a HUD or a tile: name, then what the records say about it ("list ×2 · have 3").
     func brief(for code: String) -> String? {
         let recs = records(for: code)
@@ -56,6 +63,7 @@ final class RecordIndex: ObservableObject {
         for r in recs where actionSets[r.ns] != nil {
             parts.append("\(actionSets[r.ns]?.title ?? r.ns)\(r.qty.map { " ×\($0)" } ?? "")")
         }
+        parts += badges(for: code).filter(\.loud).map { "⚠ \($0.text)" }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -116,6 +124,25 @@ final class RecordIndex: ObservableObject {
                 guard !Task.isCancelled, let self else { return }
                 await self.refresh(api, scope: scope, force: true)
                 if self.pending.isEmpty { return }
+            }
+        }
+    }
+}
+
+/// A record's flags as small coloured labels: red = bad, orange = warn, green = ok.
+struct BadgeRow: View {
+    let badges: [RecordBadge]
+    var size: CGFloat = 10
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(badges, id: \.self) { b in
+                let color: Color = b.level == "bad" ? .red : b.level == "warn" ? .orange : b.level == "ok" ? .green : .gray
+                Text(b.text).font(.system(size: size, weight: .bold, design: .monospaced)).lineLimit(1).fixedSize()
+                    .foregroundStyle(b.loud ? Color.white : color)
+                    .padding(.horizontal, 3).padding(.vertical, 1)
+                    .background(b.loud ? color : color.opacity(0.15), in: RoundedRectangle(cornerRadius: 2))
+                    .accessibilityIdentifier("badge-\(b.level)")
             }
         }
     }
@@ -203,12 +230,16 @@ struct CodePanel: View {
                     if b.key != b.value { Text("as read: \(b.value)").foregroundStyle(.secondary) }
                     if let link = b.link { Link(destination: link) { Text(link.absoluteString).lineLimit(1).underline() } }
                     if let name = index.name(for: b.value) { Text(name).font(.callout.weight(.semibold)).accessibilityIdentifier("code-name") }
+                    BadgeRow(badges: index.badges(for: b.value), size: 12)
                     let recs = index.records(for: b.value)
                     ForEach(recs) { r in
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text(index.actionSets[r.ns]?.title ?? r.ns).foregroundStyle(.secondary).frame(width: 78, alignment: .leading)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text((r.qty.map { "×\($0)  " } ?? "") + line(r)).lineLimit(2)
+                                Text((r.qty.map { "×\($0)  " } ?? "") + r.fields.joined(separator: "  ")).lineLimit(6)
+                                ForEach(r.prose, id: \.key) { p in
+                                    Text("\(p.key): \(p.text)").foregroundStyle(.secondary).lineLimit(8).textSelection(.enabled)
+                                }
                                 RecordActionBar(record: r)
                             }
                         }
@@ -222,16 +253,6 @@ struct CodePanel: View {
             }
         }
         .font(.caption.monospaced())
-    }
-
-    /// The record without what the lines above it already say.
-    private func line(_ r: Record) -> String {
-        guard case .object(let o)? = r.v else { return r.v?.compact ?? "" }
-        return o.keys.sorted().filter { !["name", "qty", "photos", "events", "want_photos", "upc", "hint"].contains($0) && !$0.hasSuffix("_at") }.compactMap { k -> String? in
-            if case .null = o[k]! { return nil }
-            return "\(k)=\(o[k]!.compact)"
-        }
-        .joined(separator: "  ")
     }
 }
 

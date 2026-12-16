@@ -117,6 +117,28 @@ of the tap, with no photo. Records are keyed by the code's UPC-A form (a 13-digi
 leading 0 is filed under the 12 digits after it); a client can treat any record keyed by a decoded
 code as information about that code.
 
+### nutrition and the milk check
+
+`scripts/nutrition.py` (imported by `pantry_orders.py`, so one worker runs both) keeps
+`nutrition/<upc>` for every retail barcode photographed, in any collection: per-serving facts,
+the ingredient text, and `milk`: `contains` | `may contain` | `none listed` | `unknown`, with the
+words that decided it. Two sources, the label winning:
+
+- Open Food Facts, looked up once per code;
+- a photo of the package's nutrition panel / ingredient list, read by the `nutrition-label` vision
+  transform (`look` routes to it). It is attached to the barcode in the same photo, or else to the
+  nearest barcode scan in that collection within 3 minutes: scan the code, then shoot the back.
+
+The check itself is `scripts/dairy.py`: word matching over the text (milk, whey, casein, lactose,
+butter, cream, cheese, ghee, …; not cocoa butter, coconut milk, lactic acid and the like), plus
+declared allergens. `none listed` only says no milk word was in the text that was read; a label
+whose list ran off the photo is `unknown`, never `none listed`. It is a filter for a shopping
+list, not a guarantee: read the package when it matters. `python3 scripts/test_nutrition.py`.
+
+A record may carry `badges: [{"text", "level": "bad" | "warn" | "ok"}]`; clients draw them wherever
+the record's key shows up (grid tile, code panel, list row, capture HUD) without knowing what they
+mean. That is how `MILK` gets onto the grocery list.
+
 ## auth
 
 - **Web**: `/auth/login` → OIDC code flow (+PKCE) against the configured issuer (Pocket ID; any

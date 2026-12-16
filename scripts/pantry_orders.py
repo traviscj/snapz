@@ -47,6 +47,7 @@ import os
 import urllib.error
 import urllib.request
 
+import nutrition  # noqa: F401  (importing registers it: barcodes -> nutrition facts and the milk check, same process)
 from snapz import run, transform
 
 LOOKUP = os.environ.get("SNAPZ_UPC_LOOKUP", "1") != "0"

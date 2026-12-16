@@ -160,6 +160,10 @@ final class SnapzGroceryUITests: XCTestCase {
         }
         group("by day")                               // the choice is remembered: start from a known one
         XCTAssertTrue(element("group-header").waitForExistence(timeout: 5), "grid has no section headers")
+        // SNAPZ_EXPECT_BADGE=1: a product in the pantry is flagged by its records (the milk check); the grid marks it
+        if env["SNAPZ_EXPECT_BADGE"] != nil {
+            XCTAssertTrue(element("badge-bad").waitForExistence(timeout: 8), "no flagged tile in the grid")
+        }
         let days = app.descendants(matching: .any).matching(identifier: "group-header").count
         sleep(2)
         shot("g2-grid-day")

@@ -93,6 +93,7 @@ struct RecordsView: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack {
                     Text(r.title).fontWeight(.semibold).lineLimit(1).strikethrough(sent)
+                    BadgeRow(badges: (r.badges + index.badges(for: r.k).filter { !r.badges.contains($0) }).filter { $0.loud || !r.badges.isEmpty })
                     Spacer()
                     if let q = r.qty { Text("×\(q)").fontWeight(.bold) }
                     Text(Fmt.age(r.updatedAt)).foregroundStyle(.secondary).frame(width: 34, alignment: .trailing)
@@ -135,6 +136,7 @@ struct RecordDetail: View {
                             Text(r.title).font(.title3.weight(.bold))
                             if let q = r.qty { Text("×\(q)").font(.title3.monospaced().weight(.bold)).foregroundStyle(.secondary) }
                         }
+                        BadgeRow(badges: index.badges(for: r.k), size: 12)
                         RecordActionBar(record: r)
                         // Other namespaces' view of the same key (the list item's stock, the product's name).
                         let others = index.records(for: r.k).filter { $0.ns != r.ns }

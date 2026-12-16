@@ -13,6 +13,8 @@
     nameplate        extract   an equipment rating plate, structured           -> meta `nameplate`
     expiry           extract   best-by / use-by / expiry date and the product  -> meta `expiry`
     whiteboard       extract   handwriting, whiteboards and notes as markdown  -> meta `transcript`
+    nutrition-label  extract   a package's nutrition facts panel and ingredient list, plus whether the
+                               ingredients name milk   -> meta `nutrition`, `ingredients`, `allergens`, `milk`
     check            extract   a paper check: who it is from (the name block, top left), plus the
                                number, date, amount and memo when they are in the shot   -> meta `check`
 
@@ -48,6 +50,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from dairy import milk_scan  # noqa: E402
 from snapz import Skip, _config, image_transform, run  # noqa: E402
 
 _CFG = _config()
@@ -86,6 +89,7 @@ ROUTES = {
     "expiry": "expiry",
     "notes": "whiteboard",
     "check": "check",
+    "nutrition": "nutrition-label",
 }
 
 LOOK_PROMPT = """Describe this photo for a personal photo index.
@@ -103,7 +107,18 @@ nameplate    an equipment rating plate or spec label (appliance, HVAC, motor, el
 container    a bottle, jug, jar, carton, glass or tank whose fill level is visible
 expiry       a best-by, use-by, sell-by or expiry date on a product
 notes        a whiteboard, handwritten note, sticky note, to-do list or page of notes worth transcribing
-check        a paper bank check (cheque) or money order, or the name-and-address corner of one"""
+check        a paper bank check (cheque) or money order, or the name-and-address corner of one
+nutrition    a food package's nutrition facts panel or its ingredient list"""
+
+NUTRITION_PROMPT = """This is a photo of food packaging. Read its Nutrition Facts panel and its ingredient list, whichever of the two are visible.
+
+Numbers are per serving, exactly as printed; do not compute, convert or fill in anything that is not printed. Anything not visible or not legible is null.
+Copy the ingredient list word for word, in order, including the parenthesised sub-ingredients and any "CONTAINS:" or "MAY CONTAIN" statement that follows it. If the list is cut off by the edge of the photo or unreadable in part, copy what is legible and set "ingredients_complete" to false. Do not complete it from memory of the product.
+
+Answer with JSON only, in this shape:
+{"product": "<product name if printed, or null>", "serving": "<serving size as printed, such as 1 cup (240mL), or null>", "kcal": <calories, number or null>, "fat_g": <total fat>, "sat_fat_g": <saturated fat>, "carbs_g": <total carbohydrate>, "sugars_g": <total sugars>, "fiber_g": <dietary fiber>, "protein_g": <protein>, "sodium_mg": <sodium in milligrams>,
+ "ingredients": "<the ingredient list as printed, or null>", "ingredients_complete": <true | false | null>, "allergens": ["<each allergen named in a CONTAINS statement, lowercase>"], "confidence": <0 to 1>}
+If there is neither a nutrition panel nor an ingredient list, answer {"ingredients": null, "kcal": null}."""
 
 CHECK_PROMPT = """This is a photo of a paper bank check, or of just its top left corner. Read who the check is FROM.
 
@@ -367,6 +382,20 @@ def expiry_in(image):
             "confidence": _num(a.get("confidence"))}
 
 
+NUTRIENTS = ("kcal", "fat_g", "sat_fat_g", "carbs_g", "sugars_g", "fiber_g", "protein_g", "sodium_mg")
+
+
+def nutrition_in(image):
+    a = ask(image, NUTRITION_PROMPT, max_tokens=1500)
+    facts = {k: v for k in NUTRIENTS if (v := _num(a.get(k))) is not None and 0 <= v < 100000}
+    text = a.get("ingredients")
+    text = re.sub(r"\s+", " ", text).strip()[:4000] if isinstance(text, str) and text.strip() else None
+    allergens = [s for s in (_s(x, 40) for x in (a.get("allergens") if isinstance(a.get("allergens"), list) else [])) if s][:12]
+    return {"product": _s(a.get("product"), 80), "serving": _s(a.get("serving"), 60), "facts": facts, "ingredients": text,
+            "complete": a.get("ingredients_complete") if isinstance(a.get("ingredients_complete"), bool) else None,
+            "allergens": [x.lower() for x in allergens], "confidence": _num(a.get("confidence"))}
+
+
 def check_in(image):
     a = ask(image, CHECK_PROMPT, max_tokens=500)
     payers = [p for p in (_s(p, 80) for p in (a.get("payers") if isinstance(a.get("payers"), list) else [])) if p][:4]
@@ -483,6 +512,25 @@ def whiteboard_transform(intent, image, sz):
     return _out(r, {"transcript": r["markdown"][:4000], "transcript_title": r["title"]})
 
 
+@image_transform("nutrition-label", kind="extract",
+                 description="A package's nutrition facts panel and ingredient list (vision model), and whether the ingredients name milk. "
+                             "Sets meta.nutrition, meta.ingredients, meta.allergens, meta.milk.")
+def nutrition_transform(intent, image, sz):
+    r = nutrition_in(image)
+    if not r["facts"] and not r["ingredients"]:
+        return _out(r, {"nutrition": None, "ingredients": None, "allergens": None, "milk": None})
+    milk = milk_scan(r["ingredients"], allergens=r["allergens"])
+    # A list that ran off the edge of the photo cannot clear a product: only a complete one may say "none listed".
+    if milk["milk"] == "none listed" and r["complete"] is not True:
+        milk = {"milk": "unknown", "milk_hits": [], "why": "ingredient list incomplete"}
+    r["milk"] = milk
+    return _out(r, {
+        "nutrition": _compact({"serving": r["serving"], "product": r["product"], **r["facts"]}) if r["facts"] else None,
+        "ingredients": r["ingredients"], "allergens": r["allergens"] or None,
+        "milk": _compact({"status": milk["milk"], "hits": milk["milk_hits"] or None, "complete": r["complete"]}),
+    })
+
+
 @image_transform("check", kind="extract",
                  description="A paper check, or just its top left corner: who it is from (name, address), and the number, date, amount and memo when they are in the shot (vision model). Never the routing / account line. Sets meta.check.")
 def check_transform(intent, image, sz):
@@ -493,7 +541,8 @@ def check_transform(intent, image, sz):
 
 
 READERS = {"important-text": important_text, "fullness": fullness_of, "address": addresses_in, "receipt": receipt_in,
-           "meter-read": meter_in, "nameplate": nameplate_in, "expiry": expiry_in, "whiteboard": whiteboard_in, "check": check_in}
+           "meter-read": meter_in, "nameplate": nameplate_in, "expiry": expiry_in, "whiteboard": whiteboard_in, "check": check_in,
+           "nutrition-label": nutrition_in}
 
 
 def _try(args):

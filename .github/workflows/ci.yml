@@ -37,6 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m py_compile scripts/*.py
+      - run: python3 scripts/test_nutrition.py
       # The web client is one page of inline script: at least make sure it parses.
       - name: web script syntax
         run: |

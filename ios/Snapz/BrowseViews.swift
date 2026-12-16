@@ -306,6 +306,10 @@ struct PhotoGridView: View {
                             .padding(.horizontal, 2).background(Color.yellow.opacity(0.9))
                     }
                 }
+                .overlay(alignment: .topTrailing) {
+                    // Only what needs attention: a thumbnail is no place for reassurance.
+                    BadgeRow(badges: Array(Set(p.barcodes.flatMap { index.badges(for: $0) }.filter(\.loud))).sorted { $0.text < $1.text }, size: 8).padding(1)
+                }
                 .overlay(alignment: .bottomTrailing) {
                     if p.note != nil { Image(systemName: "text.bubble.fill").font(.system(size: 9)).foregroundStyle(.yellow).padding(2) }
                 }
