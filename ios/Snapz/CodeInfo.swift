@@ -215,6 +215,10 @@ struct CodePanel: View {
         barcodes + plain.filter { v in !barcodes.contains { $0.value == v } }.map { Barcode(symbology: "?", value: $0) }
     }
 
+    /// Where a product code is looked up in a store: {id} = the store form (see Barcode.storeID),
+    /// {upc} = the code as keyed here. Empty = no store link.
+    @AppStorage("storeSearch") private var storeSearch = "https://www.marianos.com/search?query={id}"
+
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             ForEach(codes, id: \.self) { b in
@@ -229,6 +233,13 @@ struct CodePanel: View {
                     }
                     if b.key != b.value { Text("as read: \(b.value)").foregroundStyle(.secondary) }
                     if let link = b.link { Link(destination: link) { Text(link.absoluteString).lineLimit(1).underline() } }
+                    if let id = b.storeID, let url = URL(string: storeSearch.replacingOccurrences(of: "{id}", with: id).replacingOccurrences(of: "{upc}", with: b.key)), let host = url.host {
+                        HStack(spacing: 6) {
+                            Link(destination: url) { Text("\(host.replacingOccurrences(of: "www.", with: "")) ↗").underline() }.accessibilityIdentifier("code-store")
+                            Text(id).foregroundStyle(.secondary).textSelection(.enabled)
+                            Button { Pasteboard.string = id } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.plain).foregroundStyle(.secondary)
+                        }
+                    }
                     if let name = index.name(for: b.value) { Text(name).font(.callout.weight(.semibold)).accessibilityIdentifier("code-name") }
                     BadgeRow(badges: index.badges(for: b.value), size: 12)
                     let recs = index.records(for: b.value)

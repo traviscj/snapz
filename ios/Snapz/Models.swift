@@ -266,6 +266,15 @@ struct Barcode: Codable, Hashable {
         return (10 - sum % 10) % 10 == digits.last
     }
 
+    /// The item as grocery chains' own catalogs key it (Kroger and its banners): the UPC without
+    /// its check digit, zero-padded to 13. Their search finds nothing for the code as printed.
+    var storeID: String? {
+        let k = key
+        guard [12, 13].contains(k.count), k.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        let body = String(k.dropLast())
+        return String(repeating: "0", count: 13 - body.count) + body
+    }
+
     /// The code's content as a link, when it is one (QR codes mostly).
     var link: URL? {
         guard let u = URL(string: value.trimmingCharacters(in: .whitespacesAndNewlines)), let scheme = u.scheme?.lowercased(),

@@ -260,10 +260,18 @@ struct SettingsView: View {
     @State private var confirmSignOut = false
     @State private var adding = false
     @State private var newServer = "https://"
+    @AppStorage("storeSearch") private var storeSearch = "https://www.marianos.com/search?query={id}"
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    TextField("https://…?query={id}", text: $storeSearch).font(.caption.monospaced()).autocorrectionDisabled()
+                } header: {
+                    Text("Store lookup")
+                } footer: {
+                    Text("Link shown on product codes. {id} = UPC without check digit, padded to 13 (Kroger banners); {upc} = the code itself. Empty = none.")
+                }
                 Section {
                     ForEach(app.servers) { s in
                         Button {

@@ -404,7 +404,8 @@ Needs full Xcode and a signing team. Your team id, bundle id prefix and default 
   what a code is once a record names it, and the verb the photo is filed under.
 - Photo detail: the collection's verbs as a bar (tap to file under one, again to clear, stepper for
   the quantity), and per code how it was read plus every record keyed by it, with that record's
-  verbs. The arrows in the title bar (or a sideways flick on the picture) step to the previous or
+  verbs. A product code carries a store lookup link (Settings → Store lookup; a URL with `{id}`, the
+  UPC without its check digit zero-padded to 13 as Kroger banners key items, or `{upc}`). The arrows in the title bar (or a sideways flick on the picture) step to the previous or
   next photo in the grid's order. Derived images (crops, renderings a transform attached) are a strip under the photo,
   outlined on it where they came from; tapping one puts it in the photo's place with its data.
   Transform output is laid out as tables: an object as a key/value grid, a list of objects as rows
