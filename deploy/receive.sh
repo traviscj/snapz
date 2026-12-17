@@ -7,5 +7,7 @@ umask 022
 S="${SNAPZ_STAGING:-/var/lib/snapz-deploy/staging}"
 MAX="${SNAPZ_DEPLOY_MAX_BYTES:-400000000}"
 rm -rf "$S"; mkdir -p "$S"
-head -c "$MAX" | tar -x -C "$S" --no-same-owner --no-same-permissions
+# tar stops reading at the end-of-archive marker; the sender's padding after it has to be drained,
+# or head dies of SIGPIPE writing it and (pipefail) the deploy stops here with exit 141.
+head -c "$MAX" | { tar -x -C "$S" --no-same-owner --no-same-permissions; cat > /dev/null; }
 exec sudo -n /usr/local/sbin/snapz-activate
